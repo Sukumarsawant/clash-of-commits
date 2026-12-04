@@ -113,6 +113,7 @@ class Threat(BaseModel):
     x: float
     y: float
     targets: str
+    level: int | None = None
     range_min: float
     range_max: float
     dps: float
@@ -124,6 +125,8 @@ class Analysis(BaseModel):
     ground_total: float
     air_share: float  # air-only / (air-only + ground-only) defense dps; ~0.66 is typical
     counts: dict[str, int]
+    strength: dict[str, float] = Field(default_factory=dict)  # level-weighted counts per type
+    features: dict[str, float] = Field(default_factory=dict)  # base shape: compact, splash_ground, splash_air, ad_spread
     sides: dict[str, dict[str, float]]
     weakest_side: dict[str, str]
     key_threats: list[Threat]
@@ -136,6 +139,7 @@ class Analysis(BaseModel):
     air_grid: list[list[float]]
     ground_grid: list[list[float]]
     unknown_types: list[str] = Field(default_factory=list)
+    enemy: dict | None = None  # official-API facts about the defender (TH, heroes); see enemy.summarize
 
 
 class SpellDrop(BaseModel):
@@ -170,13 +174,16 @@ class Scenario(BaseModel):
     spell_drops: list[SpellDrop]
     phases: list[Phase]
     availability: float
-    p3: float
-    p2: float
+    p1: float  # P(at least 1 star)
+    p2: float  # P(at least 2 stars)
+    p3: float  # P(3 stars)
     reasons: list[str]
     missing: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     notes: str = ""
     memory: dict | None = None
+    z: float = 0.0  # engine score behind p1/p2/p3 (the strategist may shift it a little)
+    personalized: bool = False  # True when the strategist rewrote the plan for this base
 
 
 class Issue(BaseModel):
@@ -193,6 +200,19 @@ class RunRequest(BaseModel):
     attacker_tag: str | None = None     # official API
     attacker_file: str | None = None    # inputs/profiles/<name>
     custom_army_file: str | None = None  # inputs/armies/<name>
+    custom_army: dict | None = None
+    defender_tag: str | None = None
+    defender_file: str | None = None
+    rules: list[str] = Field(default_factory=list)
+
+
+class ScoutRequest(BaseModel):
+    """Overlay 'Start scouting': capture the emulator (or use image_file) and plan the attack."""
+    image_file: str | None = None
+    capture_source: str | None = None   # auto | adb | window
+    attacker_tag: str | None = None
+    attacker_file: str | None = None
+    custom_army_file: str | None = None
     custom_army: dict | None = None
     defender_tag: str | None = None
     defender_file: str | None = None

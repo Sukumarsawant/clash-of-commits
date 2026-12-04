@@ -19,16 +19,23 @@ class VisionError(RuntimeError):
     pass
 
 
-def _prompt() -> str:
+def _prompt(context: str = "") -> str:
     types = sorted(set(gamedata.defenses()) | set(gamedata._load("gamedata/defenses.json")["other_footprints"]))
     return (
-        "This is a Clash of Clans home-village screenshot of an enemy base (isometric view).\n"
-        "Detect every defensive building plus the Town Hall, Clan Castle and resource storages.\n"
-        "Ignore walls, traps, decorations, obstacles, troops and UI elements.\n"
+        "This is a Clash of Clans home-village screenshot of an enemy base (isometric view), usually the war "
+        "scout screen.\n"
+        + (f"Known facts from the official API: {context}\n" if context else "")
+        + "Detect every defensive building plus the Town Hall, Clan Castle and resource storages.\n"
+        "Ignore walls, traps, decorations, obstacles, troops and UI elements (buttons, banners, "
+        "the emulator's status bar, war/scout overlays).\n"
         f"Allowed type names: {', '.join(types)}. Use \"Other\" if unsure.\n"
-        "Return JSON only: {\"town_hall_level\": int or null, \"buildings\": [{\"type\": str, "
+        "Estimate each defense's level from its look (higher levels look bigger, darker, more gold/purple); "
+        "levels cannot exceed what the Town Hall level allows. Use null if you cannot tell.\n"
+        "Also read the enemy player's name and their war map number if shown on screen.\n"
+        "Return JSON only: {\"town_hall_level\": int or null, \"enemy_name\": str or null, "
+        "\"map_position\": int or null, \"buildings\": [{\"type\": str, "
         "\"box_2d\": [ymin, xmin, ymax, xmax], \"level\": int or null, \"confidence\": number 0-1}]}\n"
-        "box_2d is normalised to 0-1000. Give level only if you can read it reliably."
+        "box_2d is normalised to 0-1000."
     )
 
 
@@ -78,6 +85,13 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
             x=round(min(max(gx, 0), GRID), 1), y=round(min(max(gy, 0), GRID), 1),
             confidence=float(min(max(b.get("confidence", 0.5) or 0.5, 0), 1))))
 
+    # a village has exactly one Town Hall / Clan Castle: keep the most confident detection
+    for unique in ("TownHall", "ClanCastle"):
+        dupes = [d for d in defenses if d.type == unique]
+        if len(dupes) > 1:
+            keep = max(dupes, key=lambda d: d.confidence)
+            defenses = [d for d in defenses if d.type != unique or d is keep]
+
     th = resp.get("town_hall_level")
     th = int(th) if isinstance(th, (int, float)) and 1 <= th <= 20 else (fallback_th or 0)
     if not th:
@@ -85,9 +99,56 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
     return BaseLayout(name=name, town_hall=th, defenses=defenses, source="vision", calibration=cal)
 
 
-def read_base(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None) -> BaseLayout:
-    resp = llm.json(_prompt(), image=image, mime=mime, vision=True)
+def framing_report(layout: BaseLayout) -> dict:
+    """Was the screenshot taken fully zoomed out with the whole base on screen?
+
+    zoom_fill: height of the 44-tile village diamond / screenshot height. At full zoom-out on a
+    16:9 emulator the whole village fits (roughly 0.6-1.0); well above 1 means zoomed in.
+    """
+    cal = layout.calibration
+    if cal is None:
+        return {"ok": True, "warnings": [], "zoom_fill": None}
+    warnings = []
+    fill = round(GRID * cal.tile_h / cal.image_h, 2)
+    if fill > 1.25:
+        warnings.append(f"looks zoomed in (village is {fill:.1f}x the screen height): zoom fully out and scout again")
+    margin_x, margin_y = 0.03 * cal.image_w, 0.03 * cal.image_h
+    cut = [d.type for d in layout.defenses
+           if not (margin_x < cal.to_image(d.x, d.y)[0] < cal.image_w - margin_x
+                   and margin_y < cal.to_image(d.x, d.y)[1] < cal.image_h - margin_y)]
+    if cut:
+        warnings.append(f"{len(cut)} building(s) at the screen edge ({', '.join(sorted(set(cut))[:4])}): "
+                        "part of the base may be off screen")
+    if len(layout.defenses) < 12:
+        warnings.append(f"only {len(layout.defenses)} buildings read: is the whole base visible and in scout view?")
+    return {"ok": not warnings, "warnings": warnings, "zoom_fill": fill}
+
+
+def read_base(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None,
+              context: str = "") -> BaseLayout:
+    layout, _ = read_base_full(image, mime, llm, name=name, fallback_th=fallback_th, context=context)
+    return layout
+
+
+def read_base_full(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None,
+                   context: str = "") -> tuple[BaseLayout, dict]:
+    """Layout + what Gemini read about the enemy ({"enemy_name", "map_position"}).
+    The same screenshot (same bytes) is read only once: replies are cached in data/cache/vision."""
+    import hashlib
+    import json as _json
+    key = hashlib.sha256(image).hexdigest()[:24]
+    cache = config.CACHE_DIR / "vision" / f"{key}.json"
+    was_cached = cache.exists()
+    if was_cached:
+        resp = _json.loads(cache.read_text(encoding="utf-8"))
+    else:
+        resp = llm.json(_prompt(context), image=image, mime=mime, vision=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(_json.dumps(resp), encoding="utf-8")
     w, h = image_size(image)
     layout = layout_from_detections(resp, w, h, name=name, fallback_th=fallback_th)
     layout.image = name
-    return layout
+    mp = resp.get("map_position")
+    meta = {"enemy_name": resp.get("enemy_name") if isinstance(resp.get("enemy_name"), str) else None,
+            "map_position": int(mp) if isinstance(mp, (int, float)) else None, "cached": was_cached}
+    return layout, meta

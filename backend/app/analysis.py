@@ -11,9 +11,13 @@ from app.schemas import GRID, SIDES, Analysis, BaseLayout, Point, Threat
 AIR_BIAS_REF = 0.66
 
 
-def _defense_dps(info: dict, th: int) -> float:
+def _defense_dps(info: dict, th: int, level: int | None = None) -> float:
+    """Damage at the building's real level if we know it, else scaled by Town Hall level."""
     if th < info.get("armed_from_th", 0):
         return 0.0
+    mx = info.get("max_level")
+    if level and mx:
+        return info["dps"] * (0.35 + 0.65 * min(1.0, level / mx))
     return info["dps"] * gamedata.th_factor(th)
 
 
@@ -25,6 +29,7 @@ def analyze(layout: BaseLayout) -> Analysis:
     air_total = ground_total = 0.0
     air_only = ground_only = 0.0  # defenses that hit only one kind: these decide air-vs-ground
     counts: dict[str, int] = {}
+    strength: dict[str, float] = {}  # count weighted by level (a level-5 Inferno counts less than a maxed one)
     threats: list[Threat] = []
     unknown: set[str] = set()
 
@@ -35,7 +40,9 @@ def analyze(layout: BaseLayout) -> Analysis:
             if d.type not in gamedata._load("gamedata/defenses.json")["other_footprints"]:
                 unknown.add(d.type)
             continue
-        dps = _defense_dps(info, th)
+        dps = _defense_dps(info, th, d.level)
+        full = info["dps"] or 1
+        strength[d.type] = strength.get(d.type, 0) + (dps / full if info["dps"] else 1.0)
         rmin, rmax = info["range"]
         hits_air = info["targets"] in ("air", "both")
         hits_ground = info["targets"] in ("ground", "both")
@@ -44,7 +51,7 @@ def analyze(layout: BaseLayout) -> Analysis:
         air_only += dps if info["targets"] == "air" else 0
         ground_only += dps if info["targets"] == "ground" else 0
         if info.get("key"):
-            threats.append(Threat(type=d.type, x=d.x, y=d.y, targets=info["targets"],
+            threats.append(Threat(type=d.type, x=d.x, y=d.y, targets=info["targets"], level=d.level,
                                   range_min=rmin, range_max=rmax, dps=round(dps, 1)))
         if dps == 0:
             continue
@@ -91,12 +98,16 @@ def analyze(layout: BaseLayout) -> Analysis:
     cc = Point(x=cc_b.x, y=cc_b.y) if cc_b else None
     cc_central = bool(cc and math.hypot(cc.x - core.x, cc.y - core.y) < max(w, h) / 4)
 
+    features = base_features(layout, strength, core)
+
     return Analysis(
+        features=features,
         town_hall=th,
         air_total=round(air_total, 1),
         ground_total=round(ground_total, 1),
         air_share=round(air_only / (air_only + ground_only), 3) if air_only + ground_only else AIR_BIAS_REF,
         counts=counts,
+        strength={k: round(v, 2) for k, v in strength.items()},
         sides=sides,
         weakest_side=weakest,
         key_threats=threats,
@@ -110,6 +121,27 @@ def analyze(layout: BaseLayout) -> Analysis:
         ground_grid=[[round(v, 1) for v in row] for row in ground],
         unknown_types=sorted(unknown),
     )
+
+
+def _clamp(v: float) -> float:
+    return round(max(-1.0, min(1.0, v)), 2)
+
+
+def base_features(layout: BaseLayout, strength: dict[str, float], core: Point) -> dict[str, float]:
+    """Shape of THIS base, each roughly in [-1, 1] (0 = typical). Tactics react to these differently
+    (data/tactics/tactics.json "likes"): smash attacks love compact cores, hogs hate ground splash, etc."""
+    table = gamedata.defenses()
+    defs = [d for d in layout.defenses if d.type in table and d.type not in ("TownHall", "ClanCastle")]
+    spread = (sum(math.hypot(d.x - core.x, d.y - core.y) for d in defs) / len(defs) / 15) if defs else 0.75
+    s = lambda t: strength.get(t, 0.0)  # noqa: E731
+    ads = [d for d in layout.defenses if d.type == "AirDefense"]
+    pairs = [math.hypot(a.x - b.x, a.y - b.y) for i, a in enumerate(ads) for b in ads[i + 1:]]
+    return {
+        "compact": _clamp((0.75 - spread) / 0.25),
+        "splash_ground": _clamp((s("BombTower") + 0.5 * s("WizardTower") + 0.3 * s("Mortar") - 4) / 3),
+        "splash_air": _clamp((0.5 * s("WizardTower") + s("Scattershot") + 0.7 * s("AirSweeper") - 3.5) / 2.5),
+        "ad_spread": _clamp((sum(pairs) / len(pairs) - 15) / 7) if pairs else 0.0,
+    }
 
 
 def entry_geometry(a: Analysis, side: str) -> tuple[Point, list[Point]]:

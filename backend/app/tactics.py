@@ -47,10 +47,17 @@ def fit_army(t: dict, armory: Armory) -> tuple[dict, dict, list[str], str | None
         if name not in armory.troops:
             missing.append(name)
             continue
-        n = int(count * scale)
-        if n > 0:
-            army[name] = n
+        n = max(1, round(count * scale))  # round, not floor: 3.5 Healers should stay 4
+        army[name] = n
     filler = t.get("filler")
+    # rounding up can overflow the camps: trim filler first, then the most numerous non-core troop
+    while troop_housing(army) > armory.capacity_troops:
+        trim = filler if army.get(filler, 0) > 0 else max(
+            (n for n in army if n not in t["core"]), key=lambda n: army[n], default=None) or \
+            max(army, key=lambda n: army[n])
+        army[trim] -= 1
+        if army[trim] == 0:
+            del army[trim]
     if filler in armory.troops:
         space = armory.capacity_troops - troop_housing(army)
         h = table[filler]["housing"]
@@ -93,14 +100,15 @@ def _level_ratio(t: dict, armory: Armory, army: dict) -> float:
     return round(acc / weights, 3) if weights else DEFAULT_LEVEL_RATIO
 
 
-def _blend_memory(p3: float, p2: float, stats: dict) -> tuple[float, float, str | None]:
+def _blend_memory(p1: float, p2: float, p3: float, stats: dict) -> tuple[float, float, float, str | None]:
     n = stats.get("n", 0)
     if not n:
-        return p3, p2, None
+        return p1, p2, p3, None
     k = 3.0  # prior strength in "virtual attacks"
     q3 = (p3 * k + stats["three_stars"]) / (k + n)
     q2 = (p2 * k + stats["two_plus"]) / (k + n)
-    return q3, max(q2, q3), f"memory: {n} past attack(s) vs TH{stats['th']}, avg {stats['avg_stars']:.1f} stars"
+    q1 = (p1 * k + stats.get("one_plus", stats["two_plus"])) / (k + n)
+    return q1, q2, q3, f"memory: {n} past attack(s) vs TH{stats['th']}, avg {stats['avg_stars']:.1f} stars"
 
 
 def _targets(a: Analysis, entry: Point, funnel: list[Point], path_kind: str) -> dict[str, Point]:
@@ -173,16 +181,54 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
     z += lvl_term
     reasons.append(f"{lvl_term:+.2f} troop/hero levels at {lvl:.0%} of max")
 
+    # hero-dependent tactics (Queen Charge) only work with a strong hero
+    for h in t["heroes_required"]:
+        u = armory.heroes.get(h)
+        if u and u.level and u.max_level:
+            ratio = u.level / u.max_level
+            if ratio < 0.9:
+                pen = -2.5 * (0.9 - ratio)
+                z += pen
+                reasons.append(f"{pen:+.2f} {h} at {ratio:.0%} of max: this tactic leans on her")
+
     th_diff = max(-2, min(2, armory.town_hall - a.town_hall))
     if th_diff:
         z += 0.8 * th_diff
         reasons.append(f"{0.8 * th_diff:+.2f} attacker TH{armory.town_hall} vs defender TH{a.town_hall}")
 
-    counter = sum(w * a.counts.get(b, 0) for b, w in t.get("counters", {}).items())
+    # counters weighted by the defenses' real levels (a low Scattershot hurts less than a maxed one)
+    strength = a.strength or {k: float(v) for k, v in a.counts.items()}
+    counter = sum(w * strength.get(b, 0) for b, w in t.get("counters", {}).items())
     if counter:
         z += counter
         reasons.append(f"{counter:+.2f} counters on the base: " +
                        ", ".join(f"{a.counts[b]}x {b}" for b in t["counters"] if a.counts.get(b)))
+
+    # base shape vs what this tactic likes (compact core, splash damage, spread air defenses)
+    words = {"compact": ("compact core", "spread-out base"), "splash_ground": ("heavy ground splash", "light ground splash"),
+             "splash_air": ("heavy air splash", "light air splash"), "ad_spread": ("spread Air Defenses", "bunched Air Defenses")}
+    for f, w in (t.get("likes") or {}).items():
+        v = (a.features or {}).get(f, 0.0)
+        if abs(v * w) >= 0.05:
+            z += w * v
+            reasons.append(f"{w * v:+.2f} base has {words[f][0] if v > 0 else words[f][1]} ({f} {v:+.2f})")
+
+    # this base's actual path: how hot is the walk from the chosen side into the core?
+    entry0, _ = entry_geometry(a, entry_side)
+    exposure, where = path_exposure(a, entry0, a.core, kind)
+    mean = (a.mean_air if kind == "air" else a.mean_ground) or 1.0
+    heat = max(-1.0, min(2.0, exposure / mean - 2.0))
+    if abs(heat) > 0.05:
+        z -= 0.35 * heat
+        reasons.append(f"{-0.35 * heat:+.2f} path from {entry_side} peaks at {exposure:.0f} {kind} dps "
+                       f"near ({where.x:.0f},{where.y:.0f}), {exposure / mean:.1f}x the base average")
+
+    # the defender's heroes defend too (from the official API when known)
+    hs = enemy_hero_strength(a)
+    if hs is not None:
+        e_term = -1.5 * (hs - 0.85) * (1 - 0.3 * aw)
+        z += e_term
+        reasons.append(f"{e_term:+.2f} enemy heroes at {hs:.0%} of max (API)")
 
     if avail < 1:
         z -= 3 * (1 - avail)
@@ -190,13 +236,39 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
     if missing:
         z -= 0.3 * len([m for m in missing if m in t["heroes_required"] or m in t["core"]])
 
-    p3 = _sigmoid(z - 1.6)
-    p2 = _sigmoid(z + 1.2)
     mem = stats_fn(t["id"], a.town_hall) if stats_fn else {}
-    p3, p2, mem_note = _blend_memory(p3, p2, mem or {})
+    p1, p2, p3, mem_note = probabilities(z, mem or {})
     if mem_note:
         reasons.append(mem_note)
 
+    entry, funnel, phases, drops, warnings = plan_geometry(t, a, spells, entry_side)
+
+    return Scenario(
+        id=t["id"], name=t["name"], style=t["style"], path=kind,
+        army=army, spells=spells, heroes=heroes, siege=siege,
+        housing=troop_housing(army), spell_housing=spell_housing(spells),
+        capacity_troops=armory.capacity_troops, capacity_spells=armory.capacity_spells,
+        entry_side=entry_side, entry_point=entry, funnel=funnel, spell_drops=drops, phases=phases,
+        availability=avail, p1=round(p1, 3), p2=round(p2, 3), p3=round(p3, 3),
+        reasons=reasons, missing=missing, warnings=warnings, memory=mem or None, z=round(z, 3),
+    )
+
+
+def enemy_hero_strength(a: Analysis) -> float | None:
+    from app.enemy import hero_strength
+    return hero_strength(a.enemy)
+
+
+def probabilities(z: float, mem: dict) -> tuple[float, float, float, str | None]:
+    """One score, three thresholds: 1 star is far easier than 2, and 2 than 3; then blend real outcomes."""
+    p1, p2, p3, note = _blend_memory(_sigmoid(z + 3.2), _sigmoid(z + 1.2), _sigmoid(z - 1.6), mem)
+    p2 = max(p2, p3)
+    return max(p1, p2), p2, p3, note
+
+
+def plan_geometry(t: dict, a: Analysis, spells: dict, entry_side: str):
+    """Entry point, funnel, spell drops on real buildings and timed steps for one side of this base."""
+    kind = t["path"]
     entry, funnel = entry_geometry(a, entry_side)
     pts = _targets(a, entry, funnel, kind)
     fmt = {k: _label(k, pts, a) for k in
@@ -211,22 +283,12 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
             continue
         drops.append(SpellDrop(spell=sp["spell"], x=p.x, y=p.y, t=sp["t"],
                                why=f"{sp['spell']} on {fmt.get(sp['target'], sp['target'])}"))
-
     warnings = []
     exposure, where = path_exposure(a, entry, a.core, kind)
     mean = a.mean_air if kind == "air" else a.mean_ground
     if mean and exposure > 2.2 * mean:
         warnings.append(f"kill zone: {exposure:.0f} {kind} dps around ({where.x:.0f},{where.y:.0f})")
-
-    return Scenario(
-        id=t["id"], name=t["name"], style=t["style"], path=kind,
-        army=army, spells=spells, heroes=heroes, siege=siege,
-        housing=troop_housing(army), spell_housing=spell_housing(spells),
-        capacity_troops=armory.capacity_troops, capacity_spells=armory.capacity_spells,
-        entry_side=entry_side, entry_point=entry, funnel=funnel, spell_drops=drops, phases=phases,
-        availability=avail, p3=round(p3, 3), p2=round(max(p2, p3), 3),
-        reasons=reasons, missing=missing, warnings=warnings, memory=mem or None,
-    )
+    return entry, funnel, phases, drops, warnings
 
 
 def rank(a: Analysis, armory: Armory, stats_fn: StatsFn | None = None,
@@ -242,4 +304,11 @@ def rank(a: Analysis, armory: Armory, stats_fn: StatsFn | None = None,
             continue
         out.append(sc)
     out.sort(key=lambda s: (s.p3, s.p2), reverse=True)
-    return out[:top]
+    # diversity: at most one tactic per family (e.g. one Queen Charge) in the shortlist
+    fam = {t["id"]: t.get("family", t["id"]) for t in gamedata.tactics()}
+    picked, seen = [], set()
+    for s in out:
+        if fam[s.id] not in seen:
+            picked.append(s)
+            seen.add(fam[s.id])
+    return (picked + [s for s in out if s not in picked])[:top]

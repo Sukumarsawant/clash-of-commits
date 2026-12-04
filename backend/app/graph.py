@@ -18,10 +18,15 @@ class State(TypedDict, total=False):
     armory: Any           # Armory
     rules: list[str]
     analysis: Any         # Analysis
+    framing: dict         # screenshot zoom/coverage check (vision only)
     scenarios: list
     issues: list
     excluded: list[str]
     excluded_styles: list[str]
+    strategy: dict        # strategist plans by tactic id (Gemini, round 0)
+    enemy: dict | None    # defender facts from the official API
+    roster: dict | None   # current war enemy roster (to identify the scouted enemy)
+    pre_notes: list[str]  # messages from input resolution, shown by the Scout
     round: int
     approved: bool
     done: bool

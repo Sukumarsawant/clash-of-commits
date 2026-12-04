@@ -1,24 +1,116 @@
-"""Battle Tactician: ranks preloaded tactics for this base + army; Gemini may reorder and add advice."""
+"""Battle Tactician / Strategist.
+
+1. The engine scores every preloaded tactic against THIS base (levels, positions, ranges, path heat,
+   enemy heroes) and this army, and proposes a shortlist with 1/2/3-star chances.
+2. Gemini (round 0 only, to stay fast) acts as strategist: for each shortlisted tactic it picks the entry
+   side, aims spells at specific enemy buildings (by index), writes base-specific steps and may nudge the
+   estimate. Everything it returns is validated against the real layout before it is used; later
+   critic rounds reuse those personalised plans without new LLM calls.
+"""
 from __future__ import annotations
 
 import json
 
-from app import tactics
+from app import gamedata, tactics
+from app.schemas import SIDES, Phase, SpellDrop
+
+SHORTLIST = 4
 
 SYSTEM = (
-    "You are the Battle Tactician in a Clash of Clans attack-planning team. You get a scouted base "
-    "summary and candidate plans that a scoring engine produced. Re-rank them if the base calls for it "
-    "and add one or two concrete sentences of advice per plan that refer to building positions. "
-    "Address every critic issue you are given. Reply with JSON only."
+    "You are the attack strategist of a Clash of Clans war-planning team. You get the scouted enemy base "
+    "(every building with index, type, level, tile position, range and what it targets), per-side threat, "
+    "the enemy's heroes from the official API, the attacker's exact army, and candidate tactics scored by an "
+    "engine. Personalise each candidate to THIS base: choose the entry side, aim each spell at a specific "
+    "building index, and write short timed steps that name the actual buildings (e.g. 'Freeze the level-8 "
+    "Inferno at (24,12)'). Keep the engine's order unless the base gives a concrete reason; never favour a "
+    "tactic just because it is popular. confidence_shift is in [-0.5, 0.5] (logit units) and needs a reason "
+    "in why_this_base. JSON only."
 )
 
 
-def _summary(a) -> dict:
-    return {
-        "town_hall": a.town_hall, "anti_air_share": a.air_share, "weakest_side": a.weakest_side,
-        "clan_castle": a.cc.model_dump() if a.cc else None, "cc_central": a.cc_central,
-        "key_threats": [{"type": t.type, "x": t.x, "y": t.y} for t in a.key_threats],
-    }
+def _buildings(layout) -> list[dict]:
+    table = gamedata.defenses()
+    out = []
+    for i, d in enumerate(layout.defenses):
+        info = table.get(d.type, {})
+        out.append({"i": i, "type": d.type, "level": d.level, "x": d.x, "y": d.y,
+                    "targets": info.get("targets"), "range": info.get("range")})
+    return out
+
+
+def _army(armory) -> dict:
+    lv = lambda u: f"{u.level}/{u.max_level}" if u.level and u.max_level else (u.level or "?")  # noqa: E731
+    return {"town_hall": armory.town_hall, "camp_space": armory.capacity_troops, "spell_space": armory.capacity_spells,
+            "heroes": {n: lv(u) for n, u in armory.heroes.items()},
+            "troops": {n: lv(u) for n, u in armory.troops.items()},
+            "spells": list(armory.spells), "sieges": list(armory.sieges),
+            "fixed_army": armory.fixed_army}
+
+
+def _prompt(state, scenarios, issues) -> str:
+    a, layout = state["analysis"], state["layout"]
+    return json.dumps({
+        "enemy_api": a.enemy,
+        "base": {"town_hall": a.town_hall, "air_bias": a.air_share, "weakest_side": a.weakest_side,
+                 "side_threat_dps": a.sides, "core": a.core.model_dump(),
+                 "clan_castle": a.cc.model_dump() if a.cc else None, "cc_central": a.cc_central,
+                 "buildings": _buildings(layout)},
+        "attacker": _army(state["armory"]),
+        "candidates": [{"tactic_id": s.id, "name": s.name, "style": s.style, "engine_entry_side": s.entry_side,
+                        "army": s.army, "spells": s.spells, "siege": s.siege, "heroes": s.heroes,
+                        "p1": s.p1, "p2": s.p2, "p3": s.p3, "why": s.reasons[:6], "warnings": s.warnings}
+                       for s in scenarios],
+        "critic_issues": [i.model_dump() for i in issues],
+        "sides": list(SIDES),
+        "reply_format": {"ranking": ["tactic_id best first"], "plans": [{
+            "tactic_id": "...", "entry_side": "one of sides", "why_this_base": "1-2 sentences",
+            "confidence_shift": 0.0,
+            "spell_targets": [{"spell": "exact spell name from candidate spells", "building": 0, "t": 60, "why": "..."}],
+            "steps": [{"t": 0, "text": "..."}]}]},
+    })
+
+
+def apply_strategy(sc, plan: dict, state) -> bool:
+    """Validate one strategist plan against the real base/army and apply it. Returns True if used."""
+    layout, a = state["layout"], state["analysis"]
+    t = gamedata.tactic(sc.id)
+    used = False
+    side = plan.get("entry_side")
+    if side in SIDES and side != sc.entry_side and t:
+        sc.entry_side = side
+        sc.entry_point, sc.funnel, sc.phases, sc.spell_drops, sc.warnings = tactics.plan_geometry(t, a, sc.spells, side)
+        used = True
+    drops = []
+    for d in plan.get("spell_targets") or []:
+        if not isinstance(d, dict):
+            continue
+        i, spell = d.get("building"), d.get("spell")
+        if spell in sc.spells and isinstance(i, int) and 0 <= i < len(layout.defenses):
+            b = layout.defenses[i]
+            lvl = f" lvl {b.level}" if b.level else ""
+            drops.append(SpellDrop(spell=spell, x=b.x, y=b.y, t=int(min(max(d.get("t", 60), 0), 180)),
+                                   why=str(d.get("why") or f"{spell} on {b.type}{lvl} ({b.x:.0f},{b.y:.0f})")[:140]))
+    if drops:
+        sc.spell_drops = drops
+        used = True
+    steps = [Phase(t=int(min(max(s.get("t", 0), 0), 180)), text=str(s["text"])[:220])
+             for s in (plan.get("steps") or []) if isinstance(s, dict) and s.get("text")][:8]
+    if len(steps) >= 3:
+        sc.phases = sorted(steps, key=lambda p: p.t)
+        used = True
+    why = plan.get("why_this_base")
+    if isinstance(why, str) and why.strip():
+        sc.notes = why.strip()[:400]
+        used = True
+    shift = plan.get("confidence_shift")
+    if isinstance(shift, (int, float)) and shift:
+        shift = max(-0.5, min(0.5, float(shift)))
+        sc.z = round(sc.z + shift, 3)
+        sc.p1, sc.p2, sc.p3, _ = (round(v, 3) if isinstance(v, float) else v
+                                  for v in tactics.probabilities(sc.z, sc.memory or {}))
+        sc.reasons.append(f"{shift:+.2f} strategist: {sc.notes[:120] or 'base-specific adjustment'}")
+    sc.personalized = used
+    return used
 
 
 def run(state: dict, ctx) -> dict:
@@ -26,34 +118,36 @@ def run(state: dict, ctx) -> dict:
     rnd = state.get("round", 0)
     excluded = set(state.get("excluded", []))
     styles = set(state.get("excluded_styles", []))
-    excluded |= {t["id"] for t in tactics.gamedata.tactics() if t["style"] in styles}
-    scenarios = tactics.rank(a, state["armory"], ctx.stats_fn, excluded)
+    excluded |= {t["id"] for t in gamedata.tactics() if t["style"] in styles}
+    scenarios = tactics.rank(a, state["armory"], ctx.stats_fn, excluded, top=SHORTLIST)
     if not scenarios:
         ctx.say("Tactician", "proposal", "No tactic in the library fits this army and these rules.", round=rnd)
         return {"scenarios": []}
 
-    issues = [i for i in state.get("issues", [])]
-    llm = ctx.ask("Tactician", json.dumps({
-        "base": _summary(a),
-        "candidates": [{"id": s.id, "name": s.name, "p3": s.p3, "p2": s.p2, "entry_side": s.entry_side,
-                        "army": s.army, "spells": s.spells, "warnings": s.warnings} for s in scenarios],
-        "critic_issues": [i.model_dump() for i in issues],
-        "reply_format": {"ranking": ["candidate ids, best first"], "notes": {"<id>": "advice"}},
-    }), SYSTEM)
-    if llm:
-        order = [i for i in llm.get("ranking", []) if any(s.id == i for s in scenarios)]
-        by_id = {s.id: s for s in scenarios}
-        scenarios = [by_id[i] for i in order] + [s for s in scenarios if s.id not in order]
-        for s in scenarios:
-            note = (llm.get("notes") or {}).get(s.id)
-            if isinstance(note, str):
-                s.notes = note[:400]
+    strategy: dict = dict(state.get("strategy") or {})
+    if rnd == 0:  # one Gemini call per scout; later rounds reuse it
+        ctx.say("Tactician", "thought", f"Shortlist: {', '.join(s.name for s in scenarios)}. Personalising to this base…")
+        reply = ctx.ask("Tactician", _prompt(state, scenarios, state.get("issues", [])), SYSTEM)
+        if reply:
+            for p in reply.get("plans") or []:
+                if isinstance(p, dict) and isinstance(p.get("tactic_id"), str):
+                    strategy[p["tactic_id"]] = p
+            ranking = reply.get("ranking") if isinstance(reply.get("ranking"), list) else []
+            order = [i for i in ranking if isinstance(i, str) and any(s.id == i for s in scenarios)]
+            by_id = {s.id: s for s in scenarios}
+            scenarios = [by_id[i] for i in dict.fromkeys(order)] + [s for s in scenarios if s.id not in order]
+    for s in scenarios:
+        if s.id in strategy:
+            apply_strategy(s, strategy[s.id], state)
+    scenarios = scenarios[:3]
 
     head = "Revised plan" if rnd else "Proposal"
-    lines = [f"{i + 1}. {s.name} from {s.entry_side} (3★ {s.p3:.0%}, 2★+ {s.p2:.0%})" for i, s in enumerate(scenarios)]
+    lines = [f"{i + 1}. {s.name} from {s.entry_side} (1★ {s.p1:.0%}, 2★ {s.p2:.0%}, 3★ {s.p3:.0%})"
+             + (" [tailored]" if s.personalized else "") for i, s in enumerate(scenarios)]
     why = f" Dropped after critique: {', '.join(sorted(state.get('excluded', [])))}." if rnd else ""
     if styles:
         why += f" Skipping all {'/'.join(sorted(styles))} attacks."
     ctx.say("Tactician", "proposal", f"{head}: " + "; ".join(lines) + why, round=rnd,
             data={"scenarios": [s.model_dump() for s in scenarios]})
-    return {"scenarios": scenarios}
+    return {"scenarios": scenarios, "strategy": strategy}
+

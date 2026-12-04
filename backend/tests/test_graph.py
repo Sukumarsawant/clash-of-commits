@@ -19,8 +19,8 @@ def run(inp, llm=None):
 
 def test_deterministic_run_approves_and_saves():
     final, events = run(inputs())
-    agents = [e.agent for e in events]
-    assert agents[:4] == ["System", "Scout", "Tactician", "Critic"] and agents[-2:] == ["Reviewer", "System"]
+    agents = list(dict.fromkeys(e.agent for e in events))  # order of first appearance
+    assert agents == ["System", "Scout", "Tactician", "Critic", "Reviewer"] and events[-2].agent == "Reviewer"
     assert final["approved"] and final["scenarios"][0].style == "air"
     assert memory.get_run(final["run_id"])["scenarios"][0]["id"] == final["scenarios"][0].id
 
@@ -30,25 +30,53 @@ def test_rule_rejection_makes_tactician_revise_by_style():
     crit = [e for e in events if e.agent == "Critic"]
     assert crit[0].rejected and not crit[-1].rejected
     assert all(s.style != "air" for s in final["scenarios"])
-    revised = [e for e in events if e.agent == "Tactician"][1]
+    revised = [e for e in events if e.agent == "Tactician" and e.type == "proposal"][1]
     assert "Skipping all air attacks" in revised.content
     assert final["round"] == 1  # one rejection, then approval
 
 
 def test_llm_critic_block_is_honoured_and_reranking_applied():
     llm = FakeLLM({
-        "Tactician": [{"ranking": ["edrag_spam", "qc_lalo"], "notes": {"edrag_spam": "Chain from the bottom."}}],
-        "Critic": [{"issues": [{"scenario": "edrag_spam", "severity": "block", "message": "funnel collapses"}]},
-                   {"issues": []}],
-        "Reviewer": [{"briefing": "Short briefing."}],
+        "strategist": [{"ranking": ["edrag_spam", "qc_lalo"],
+                        "plans": [{"tactic_id": "edrag_spam", "why_this_base": "Chain from the bottom."}]}],
+        "Critic": [{"issues": [{"scenario": "edrag_spam", "severity": "block", "message": "funnel collapses"}]}],
     })
     final, events = run(inputs(), llm)
-    first_prop = [e for e in events if e.agent == "Tactician"][0]
+    first_prop = [e for e in events if e.agent == "Tactician" and e.type == "proposal"][0]
     assert first_prop.data["scenarios"][0]["id"] == "edrag_spam"
+    assert first_prop.data["scenarios"][0]["notes"] == "Chain from the bottom."
     assert any(e.rejected and "funnel collapses" in e.content for e in events)
     assert "edrag_spam" not in [s.id for s in final["scenarios"]]
-    assert final["briefing"] == "Short briefing."
     assert events[-1].tokens > 0
+    # efficient: one strategist call + one critic call, no reviewer call, nothing in later rounds
+    assert sorted(llm.calls) == ["Critic", "strategist"]
+
+
+def test_strategist_personalises_with_real_buildings_and_is_validated():
+    inp = inputs()
+    lay = inp["layout"]
+    inferno = next(i for i, d in enumerate(lay.defenses) if d.type == "InfernoTower")
+    llm = FakeLLM({"strategist": [{"ranking": [], "plans": [{
+        "tactic_id": "qc_lalo", "entry_side": "top-right", "why_this_base": "ADs are bunched top-left.",
+        "confidence_shift": 3.0,  # out of range: must be clamped to 0.5
+        "spell_targets": [{"spell": "Freeze Spell", "building": inferno, "t": 70, "why": "freeze that inferno"},
+                          {"spell": "Nuke Spell", "building": 0, "t": 1},          # not in army: dropped
+                          {"spell": "Rage Spell", "building": 999, "t": 1}],       # bad index: dropped
+        "steps": [{"t": 0, "text": "a"}, {"t": 30, "text": "b"}, {"t": 999, "text": "c"}]}]}],
+        "Critic": [{"issues": []}]})
+    final, _ = run(inp, llm)
+    s = next(x for x in final["scenarios"] if x.id == "qc_lalo")
+    assert s.personalized and s.entry_side == "top-right" and s.notes.startswith("ADs")
+    assert [(d.spell, d.x, d.y) for d in s.spell_drops] == [("Freeze Spell", lay.defenses[inferno].x, lay.defenses[inferno].y)]
+    assert [p.t for p in s.phases] == [0, 30, 180]
+    assert any("+0.50 strategist" in r for r in s.reasons)
+
+
+def test_plans_differ_between_bases():
+    a = run(inputs("anti_air_th16"))[0]["scenarios"]
+    b = run(inputs("anti_ground_th16"))[0]["scenarios"]
+    assert a[0].id != b[0].id or a[0].entry_side != b[0].entry_side
+    assert [d.model_dump() for d in a[0].spell_drops] != [d.model_dump() for d in b[0].spell_drops]
 
 
 def test_impossible_rules_end_without_plan():
@@ -69,3 +97,10 @@ def test_pause_blocks_until_resume():
     ctl.resume()
     t.join(10)
     assert not t.is_alive() and events[-1].content.startswith("Session finished")
+
+
+def test_malformed_llm_replies_do_not_crash():
+    llm = FakeLLM({"Tactician": [{"ranking": "qc_hybrid", "notes": ["x"]}],
+                   "Critic": [{"issues": {"a": 1}}], "Reviewer": [{"briefing": 5}]})
+    final, _ = run(inputs(), llm)
+    assert final["approved"] and isinstance(final["briefing"], str)

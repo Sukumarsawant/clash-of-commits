@@ -55,6 +55,15 @@ def test_unknown_types_dropped_and_th_fallback():
     assert got.town_hall == 15 and [d.type for d in got.defenses] == ["AirDefense"]
 
 
+def test_only_one_town_hall_kept():
+    resp = {"town_hall_level": 12, "buildings": [
+        {"type": "TownHall", "box_2d": [400, 400, 500, 500], "confidence": 0.9},
+        {"type": "TownHall", "box_2d": [100, 100, 160, 160], "confidence": 0.4},
+        {"type": "Cannon", "box_2d": [700, 700, 760, 760]}]}
+    got = vision.layout_from_detections(resp, 1000, 1000, name="t")
+    assert [d.type for d in got.defenses].count("TownHall") == 1
+
+
 def test_no_known_buildings_raises():
     with pytest.raises(vision.VisionError):
         vision.layout_from_detections({"buildings": [{"type": "Statue", "box_2d": [1, 1, 2, 2]}]}, 10, 10, name="t")

@@ -58,10 +58,14 @@ def _api_message(resp: httpx.Response) -> str:
 
 
 def get_player(tag: str, *, api_key: str | None = None, client: httpx.Client | None = None) -> dict:
+    return _get(f"/players/{encode_tag(tag)}", f"player {tag}", api_key=api_key, client=client)
+
+
+def _get(path: str, what: str, *, api_key: str | None = None, client: httpx.Client | None = None) -> dict:
     key = api_key if api_key is not None else config.COC_API_KEY
     if not key:
         raise CocAuthError("COC_API_KEY is not set (backend/.env)")
-    url = f"{BASE_URL}/players/{encode_tag(tag)}"
+    url = f"{BASE_URL}{path}"
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     own = client is None
     client = client or httpx.Client(timeout=10)
@@ -78,10 +82,69 @@ def get_player(tag: str, *, api_key: str | None = None, client: httpx.Client | N
     if resp.status_code == 403:
         raise CocAuthError("403: key invalid or this IP is not allowed for the key. " + detail, 403)
     if resp.status_code == 404:
-        raise CocNotFound(f"404: player {tag} not found", 404)
+        raise CocNotFound(f"404: {what} not found", 404)
     if resp.status_code == 429:
         raise CocRateLimited("429: rate limited by CoC API, slow down", 429)
     raise CocApiError(f"unexpected status {resp.status_code}. {detail}", resp.status_code)
+
+
+ACTIVE_WAR = ("preparation", "inWar")
+
+
+def _opponent_side(war: dict, clan_tag: str) -> list[dict] | None:
+    """Members of the side that is NOT our clan, in a regular or CWL war JSON."""
+    ours = "#" + clean_tag(clan_tag)
+    clan, opp = war.get("clan", {}), war.get("opponent", {})
+    if clan.get("tag") == ours:
+        return opp.get("members", [])
+    if opp.get("tag") == ours:
+        return clan.get("members", [])
+    return None
+
+
+def war_roster(clan_tag: str, **kw) -> dict | None:
+    """Enemy roster of our clan's current war (regular war, else CWL round), or None if not in war.
+
+    Uses only documented endpoints: /clans/{tag}/currentwar, /clans/{tag}/currentwar/leaguegroup,
+    /clanwarleagues/wars/{warTag}. Returns {"kind", "state", "enemy_clan", "members": [{tag,name,th,map_position}]}.
+    """
+    def members(raw: list[dict]) -> list[dict]:
+        return sorted(({"tag": m.get("tag"), "name": m.get("name", ""), "th": m.get("townhallLevel"),
+                        "map_position": m.get("mapPosition")} for m in raw),
+                      key=lambda m: m["map_position"] or 99)
+
+    tag = encode_tag(clan_tag)
+    try:
+        war = _get(f"/clans/{tag}/currentwar", f"war of clan {clan_tag}", **kw)
+        if war.get("state") in ACTIVE_WAR:
+            side = _opponent_side(war, clan_tag)
+            if side is not None:
+                return {"kind": "war", "state": war["state"], "enemy_clan": war.get("opponent", {}).get("name"),
+                        "members": members(side)}
+    except CocAuthError:
+        raise
+    except CocApiError:
+        pass  # private war log etc.: try CWL
+    try:
+        group = _get(f"/clans/{tag}/currentwar/leaguegroup", f"CWL group of clan {clan_tag}", **kw)
+    except CocNotFound:
+        return None
+    found = None  # prefer the battle-day war (inWar) over tomorrow's (preparation)
+    for rnd in reversed(group.get("rounds", [])):
+        for wt in rnd.get("warTags", []):
+            if not wt or wt == "#0":
+                continue
+            war = _get(f"/clanwarleagues/wars/{encode_tag(wt)}", f"CWL war {wt}", **kw)
+            side = _opponent_side(war, clan_tag)
+            if side is None or war.get("state") not in ACTIVE_WAR:
+                continue
+            enemy = war["opponent"] if war["clan"].get("tag") == "#" + clean_tag(clan_tag) else war["clan"]
+            hit = {"kind": "cwl", "state": war["state"], "enemy_clan": enemy.get("name"), "members": members(side)}
+            if war["state"] == "inWar":
+                return hit
+            found = found or hit
+            break  # our clan has one war per round
+    return found
 
 
 def get_player_cached(tag: str, **kw) -> tuple[dict, str]:

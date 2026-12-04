@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS suggestions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id INTEGER NOT NULL REFERENCES runs(id),
   rank INTEGER NOT NULL, tactic_id TEXT NOT NULL, name TEXT,
-  p3 REAL, p2 REAL, entry_side TEXT,
+  p1 REAL, p2 REAL, p3 REAL, entry_side TEXT,
   army TEXT, spells TEXT, scenario TEXT
 );
 CREATE TABLE IF NOT EXISTS outcomes (
@@ -37,6 +37,10 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(suggestions)")}
+    if "p1" not in cols:  # DBs created before 1-star estimates existed
+        conn.execute("ALTER TABLE suggestions ADD COLUMN p1 REAL")
+        conn.commit()
     return conn
 
 
@@ -52,9 +56,9 @@ def save_run(*, base_name: str, defender_th: int, attacker: str, attacker_th: in
         run_id = cur.lastrowid
         for i, s in enumerate(scenarios):
             c.execute(
-                "INSERT INTO suggestions (run_id, rank, tactic_id, name, p3, p2, entry_side, army, spells, scenario)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (run_id, i + 1, s["id"], s["name"], s["p3"], s["p2"], s["entry_side"],
+                "INSERT INTO suggestions (run_id, rank, tactic_id, name, p1, p2, p3, entry_side, army, spells, scenario)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, i + 1, s["id"], s["name"], s["p1"], s["p2"], s["p3"], s["entry_side"],
                  json.dumps(s["army"]), json.dumps(s["spells"]), json.dumps(s)))
         return run_id
 
@@ -81,6 +85,7 @@ def tactic_stats(tactic_id: str, defender_th: int) -> dict:
         return {"n": 0}
     return {"n": len(stars), "th": defender_th, "avg_stars": sum(stars) / len(stars),
             "three_stars": sum(s == 3 for s in stars), "two_plus": sum(s >= 2 for s in stars),
+            "one_plus": sum(s >= 1 for s in stars),
             "last_stars": stars[-1]}
 
 

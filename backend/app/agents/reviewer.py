@@ -1,27 +1,28 @@
-"""Chief Reviewer: writes the plain-English briefing and saves the run to memory."""
-from __future__ import annotations
+"""Chief Reviewer: writes the plain-English briefing and saves the run to memory.
 
-import json
+No LLM call here (speed): the strategist already wrote the base-specific reasoning, the reviewer
+assembles the final briefing from the approved, validated plan.
+"""
+from __future__ import annotations
 
 from app import memory
 
-SYSTEM = (
-    "You are the Chief Reviewer of a Clash of Clans war room. Write a short, plain-English battle "
-    "briefing (max 120 words) for the player from the approved plan. JSON only."
-)
 
-
-def _template(s, alts) -> str:
+def _briefing(s, alts, enemy: dict | None) -> str:
     army = ", ".join(f"{n}x {k}" for k, n in s.army.items())
     spells = ", ".join(f"{n}x {k.replace(' Spell', '')}" for k, n in s.spells.items())
     steps = " ".join(f"[{p.t}s] {p.text}" for p in s.phases[:4])
-    out = (f"Go with {s.name} from the {s.entry_side} side: about {s.p3:.0%} for 3 stars, "
-           f"{s.p2:.0%} for 2+. Army: {army}. Spells: {spells}."
-           + (f" Siege: {s.siege}." if s.siege else "") + f" {steps}")
+    who = f" vs {enemy['name']} (TH{enemy['town_hall']})" if enemy and enemy.get("name") else ""
+    out = (f"Go with {s.name}{who} from the {s.entry_side} side. Chances: 1 star {s.p1:.0%}, "
+           f"2 stars {s.p2:.0%}, 3 stars {s.p3:.0%}. Train: {army}. Spells: {spells}."
+           + (f" Siege: {s.siege}." if s.siege else ""))
+    if s.notes:
+        out += f" Why for this base: {s.notes}"
+    out += f" {steps}"
     if s.warnings:
         out += " Watch out: " + "; ".join(s.warnings[:3]) + "."
     if alts:
-        out += " Backup: " + ", ".join(f"{x.name} ({x.p3:.0%})" for x in alts) + "."
+        out += " Backup: " + ", ".join(f"{x.name} ({x.p3:.0%} 3★)" for x in alts) + "."
     return out
 
 
@@ -31,21 +32,15 @@ def run(state: dict, ctx) -> dict:
     if not scenarios or not state.get("approved"):
         briefing = "No approved plan. Change the army or the rules and run again."
     else:
-        best, alts = scenarios[0], scenarios[1:]
-        briefing = _template(best, alts)
-        llm = ctx.ask("Reviewer", json.dumps({
-            "plan": best.model_dump(include={"name", "entry_side", "army", "spells", "siege", "heroes",
-                                             "phases", "p3", "p2", "warnings", "notes"}),
-            "alternatives": [x.name for x in alts], "reply_format": {"briefing": "..."}}), SYSTEM)
-        if llm and isinstance(llm.get("briefing"), str):
-            briefing = llm["briefing"][:1200]
+        briefing = _briefing(scenarios[0], scenarios[1:], a.enemy)
 
     run_id = memory.save_run(
         base_name=layout.name, defender_th=a.town_hall,
         attacker=armory.tag or armory.name or armory.source, attacker_th=armory.town_hall,
         approved=bool(state.get("approved")), rules=state.get("rules", []), briefing=briefing,
         layout=layout.model_dump(),
-        analysis_summary={"air_share": a.air_share, "weakest_side": a.weakest_side, "counts": a.counts},
+        analysis_summary={"air_share": a.air_share, "weakest_side": a.weakest_side, "counts": a.counts,
+                          "enemy": a.enemy},
         scenarios=[s.model_dump() for s in scenarios])
     ctx.say("Reviewer", "verdict", briefing, round=state.get("round", 0),
             data={"run_id": run_id, "approved": bool(state.get("approved"))})

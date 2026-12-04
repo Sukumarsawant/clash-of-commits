@@ -28,10 +28,11 @@ def run(state: dict, ctx) -> dict:
         issues += guardrails.check(s, a, armory, rules, stats)
 
     _, free_rules = guardrails.parse_rules(rules)
-    llm = ctx.ask("Critic", json.dumps({
+    llm = None if rnd else ctx.ask("Critic", json.dumps({
         "player_rules": rules, "rules_needing_judgement": free_rules,
         "base": {"town_hall": a.town_hall, "anti_air_share": a.air_share, "cc_central": a.cc_central,
-                 "key_threats": [{"type": t.type, "x": t.x, "y": t.y} for t in a.key_threats]},
+                 "key_threats": [{"type": t.type, "level": t.level, "x": t.x, "y": t.y} for t in a.key_threats],
+                 "enemy_api": a.enemy},
         "plans": [{"id": s.id, "name": s.name, "entry_side": s.entry_side, "army": s.army, "spells": s.spells,
                    "spell_drops": [d.model_dump() for d in s.spell_drops], "warnings": s.warnings}
                   for s in scenarios],
@@ -39,7 +40,8 @@ def run(state: dict, ctx) -> dict:
         "reply_format": {"issues": [{"scenario": "<id>", "severity": "block|warn", "message": "..."}]},
     }), SYSTEM)
     ids = {s.id for s in scenarios}
-    for raw in (llm or {}).get("issues", [])[:3]:
+    raw_issues = (llm or {}).get("issues")
+    for raw in (raw_issues if isinstance(raw_issues, list) else [])[:3]:
         try:
             iss = Issue(source="llm", **{k: raw[k] for k in ("scenario", "severity", "message")})
         except Exception:

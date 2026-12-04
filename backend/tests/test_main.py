@@ -27,7 +27,16 @@ def test_run_streams_events_and_returns_scenarios():
         events = [ws.receive_json() for _ in range(body["events"])]
     assert body["approved"] and body["scenarios"] and body["run_id"]
     assert sum(e["rejected"] for e in events) == 1
-    assert events[1]["agent"] == "Scout" and "analysis" in events[1]["data"]
+    assert events[1]["agent"] == "Scout"
+    assert any(e["agent"] == "Scout" and e["data"] and "analysis" in e["data"] for e in events)
+
+
+def test_events_polling():
+    c = client()
+    c.post("/run", json=BODY)
+    first = c.get("/events").json()
+    assert first["events"][0]["agent"] == "System" and first["running"] is False
+    assert c.get(f"/events?after={first['next']}").json()["events"] == []
 
 
 def test_outcome_roundtrip_and_validation():

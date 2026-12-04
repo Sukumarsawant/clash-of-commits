@@ -9,13 +9,24 @@ load_dotenv(ROOT / "backend" / ".env")
 # Clash of Clans API (key is bound to your public IP at developer.clashofclans.com)
 COC_API_KEY = os.getenv("COC_API_KEY", "")
 COC_PLAYER_TAG = os.getenv("COC_PLAYER_TAG", "")  # your own tag, used by scripts/check_env.py
+COC_CLAN_TAG = os.getenv("COC_CLAN_TAG", "")      # your clan; used to fetch the war roster when the profile has no clan
 
 # Gemini
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", GEMINI_MODEL)
-USE_LLM = os.getenv("USE_LLM", "1") == "1"
+# tried in order when the primary model errors (unknown name, quota, overload); comma separated
+GEMINI_FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-3.5-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
+USE_LLM =os.getenv("USE_LLM", "1") == "1"
 RUN_TOKEN_BUDGET = int(os.getenv("RUN_TOKEN_BUDGET", "60000"))
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "45"))                # seconds per text call
+LLM_VISION_TIMEOUT = float(os.getenv("LLM_VISION_TIMEOUT", "90"))  # seconds per screenshot call
+RUN_TIME_LIMIT = float(os.getenv("RUN_TIME_LIMIT", "150"))         # whole scout; optional LLM calls skipped near it
+
+# Emulator capture (read-only screenshots of LDPlayer 9)
+CAPTURE_SOURCE = os.getenv("CAPTURE_SOURCE", "auto")      # auto | adb | window
+LDPLAYER_ADB = os.getenv("LDPLAYER_ADB", "")               # e.g. D:\LDPlayer\LDPlayer9\adb.exe
+ADB_SERIAL = os.getenv("ADB_SERIAL", "emulator-5554")     # or 127.0.0.1:5555
 
 # Engine
 ISO_RATIO = float(os.getenv("ISO_RATIO", "0.75"))  # tile height / tile width on screen
