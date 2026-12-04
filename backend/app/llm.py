@@ -42,3 +42,34 @@ def call_json(prompt: str, *, system: str | None = None) -> dict:
     usage = getattr(resp, "usage_metadata", None)
     _used_tokens += int(getattr(usage, "total_token_count", 0) or 0)
     return json.loads(resp.text)
+
+
+def call_vision_json(
+    prompt: str,
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    *,
+    system: str | None = None,
+) -> dict:
+    """Send an image + prompt to Gemini Vision and return parsed JSON."""
+    global _used_tokens
+    if not config.GEMINI_API_KEY:
+        raise LLMUnavailable("GEMINI_API_KEY is not set")
+    if _used_tokens >= config.TOKEN_BUDGET:
+        raise LLMUnavailable(f"token budget exhausted ({_used_tokens}/{config.TOKEN_BUDGET})")
+    from google import genai  # lazy: tests and stubs don't need the SDK/network
+    from google.genai import types
+
+    client = genai.Client(api_key=config.GEMINI_API_KEY)
+    image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+    resp = client.models.generate_content(
+        model=config.GEMINI_MODEL,
+        contents=[prompt, image_part],
+        config=types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+        ),
+    )
+    usage = getattr(resp, "usage_metadata", None)
+    _used_tokens += int(getattr(usage, "total_token_count", 0) or 0)
+    return json.loads(resp.text)

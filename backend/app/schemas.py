@@ -62,3 +62,46 @@ class Plan(BaseModel):
     items: list[UpgradeItem] = Field(default_factory=list)
     approved: bool = False
     issues: list[str] = Field(default_factory=list)
+
+
+EntityCategory = Literal[
+    "defense", "resource", "troop", "hero", "spell", "town_hall", "other"
+]
+
+
+class DetectedEntity(BaseModel):
+    label: str
+    category: EntityCategory = "defense"
+    x_pct: float = Field(ge=0.0, le=100.0)
+    y_pct: float = Field(ge=0.0, le=100.0)
+    priority: Literal["high", "medium", "low"] = "medium"
+    note: str = ""
+
+
+class TargetRecommendation(BaseModel):
+    title: str
+    x_pct: float = Field(ge=0.0, le=100.0)
+    y_pct: float = Field(ge=0.0, le=100.0)
+    action: str
+
+
+class ScreenAnalyzeRequest(BaseModel):
+    image_base64: str
+    mode: Mode = "battle"
+    note: str = ""
+    screen_width: int | None = None
+    screen_height: int | None = None
+
+
+class ScreenAnalyzeResponse(BaseModel):
+    analyzer: Literal["gemini-vision", "demo-stub"]
+    town_hall_estimate: int | None = None
+    summary: str
+    recommended_army: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    entities: list[DetectedEntity] = Field(default_factory=list)
+    targets: list[TargetRecommendation] = Field(default_factory=list)
+    briefing: str = ""
+    approved: bool = True
+    events: int = 0
+    image_bytes: int = 0

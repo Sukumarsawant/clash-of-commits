@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import config
 from app.events import bus
 from app.graph import run_battle
-from app.schemas import AgentEvent, BaseLayout
+from app.schemas import AgentEvent, BaseLayout, ScreenAnalyzeRequest, ScreenAnalyzeResponse
+from app.vision import decode_screenshot, run_screen_analysis
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
@@ -55,3 +56,24 @@ async def run(base: str = "base_01"):
     final = await asyncio.to_thread(run_battle, layout, emit, config.STEP_DELAY)
     return {"events": count, "approved": final.get("approved", False),
             "rounds": final.get("round", 0), "briefing": final.get("briefing", "")}
+
+
+@app.post("/analyze-screen", response_model=ScreenAnalyzeResponse)
+async def analyze_screen(req: ScreenAnalyzeRequest):
+    try:
+        image_bytes, mime_type = decode_screenshot(req.image_base64)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    loop = asyncio.get_running_loop()
+    bus.reset()
+    count = 0
+
+    def emit(ev: AgentEvent) -> None:
+        nonlocal count
+        count += 1
+        asyncio.run_coroutine_threadsafe(bus.broadcast(ev), loop).result()
+
+    res = await asyncio.to_thread(run_screen_analysis, req, image_bytes, mime_type, emit)
+    res.events = count
+    return res
