@@ -23,6 +23,9 @@ from app import config
 ADB_CANDIDATES = [
     r"D:\LDPlayer\LDPlayer9\adb.exe", r"C:\LDPlayer\LDPlayer9\adb.exe",
     r"C:\Program Files\LDPlayer\LDPlayer9\adb.exe", r"E:\LDPlayer\LDPlayer9\adb.exe",
+    # BlueStacks 5 (enable Settings > Advanced > Android Debug Bridge; serial 127.0.0.1:5555)
+    r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe", r"C:\Program Files\BlueStacks\HD-Adb.exe",
+    r"D:\Program Files\BlueStacks_nxt\HD-Adb.exe",
 ]
 
 
@@ -63,7 +66,8 @@ def adb_screencap(serial: str | None = None, runner=_run) -> bytes:
             devices = adb_devices(adb) if runner is _run else [serial]
         if serial not in devices:
             raise CaptureError(
-                f"emulator {serial} not visible to adb (found {devices or 'none'}). In LDPlayer: "
+                f"emulator {serial} not visible to adb (found {devices or 'none'}). BlueStacks: Settings > Advanced > "
+                "Android Debug Bridge ON and ADB_SERIAL=127.0.0.1:5555. LDPlayer: "
                 "Settings > Other settings > ADB debugging > Open local connection, then restart it.")
     res = runner([adb, "-s", serial, "exec-out", "screencap", "-p"], timeout=20)
     data = res.stdout
@@ -91,14 +95,14 @@ def _find_render_window(title_hint: str) -> int | None:
 
     def on_child(h, _):
         t, c = text(h)
-        if c == "RenderWindow" or t == "TheRender":
+        if c == "RenderWindow" or t in ("TheRender", "HD-Player", "BlueStacks Android PluginAndroid"):
             found.append(h)
             return False
         return True
 
     def on_top(h, _):
         t, c = text(h)
-        if user32.IsWindowVisible(h) and (c == "LDPlayerMainFrame" or t.startswith(title_hint)):
+        if user32.IsWindowVisible(h) and (c == "LDPlayerMainFrame" or t.startswith(title_hint) or t.startswith("BlueStacks")):
             user32.EnumChildWindows(h, proc(on_child), 0)
             if not found:
                 found.append(h)  # no render child: grab the whole frame
