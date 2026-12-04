@@ -11,3 +11,4 @@ node_modules/
 *.db
 data/cache/
 inputs/layouts/*.vision.json
+inputs/bases/*.png

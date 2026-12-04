@@ -1,0 +1,61 @@
+# CoC War Room overlay (Android APK)
+
+A semi-transparent overlay drawn on top of Clash of Clans. It runs in the background as a foreground service with a notification. You tap **SCOUT THIS BASE** and get attack plans with **1★ / 2★ / 3★** chances, the army to train, spells and timed steps.
+
+```
+ LDPlayer (Android)                                 Your PC
+ ┌──────────────────────────────┐      HTTP     ┌──────────────────────────────┐
+ │ Clash of Clans               │  10.0.2.2:8000│ War Room backend (FastAPI)   │
+ │   ┌───────────────┐ overlay  │ ────────────▶ │ /capture: screenshot LDPlayer│
+ │   │ ⚔ War Room    │ 30-100%  │               │ /scout: Gemini + agents      │
+ │   │ SCOUT ▶       │ opacity  │ ◀──────────── │ /events: live progress       │
+ │   │ 1★ 2★ 3★ ...  │          │   plans       │ SQLite memory                │
+ │   └───────────────┘          │               └──────────────────────────────┘
+ └──────────────────────────────┘
+```
+
+The heavy work (Gemini, agents, database, your API keys) stays on the PC. The APK is only the UI. When you tap SCOUT, the panel turns fully transparent for a moment while the PC grabs the emulator screen, then comes back and streams the agents' progress until the plan arrives.
+
+**It never sends input to the game.** No taps, no zoom, no auto-attack. You zoom out yourself before scouting.
+
+## Build
+```bash
+# once: Android SDK command-line tools + platform 34 + build-tools 34 (see EMULATOR.md), JDK 17+
+backend/.venv/Scripts/python android/build_apk.py            # -> android/build/coc-war-room.apk
+backend/.venv/Scripts/python android/build_apk.py --install  # + install & launch on LDPlayer (ldconsole)
+```
+No Gradle. The script runs aapt2 → javac → d8 → zipalign → apksigner (debug key in `android/debug.keystore`).
+Alternatively, drag `coc-war-room.apk` onto the LDPlayer window to install it.
+
+## Use
+1. On the PC: `cd backend && .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
+2. In LDPlayer, open **CoC War Room**, then:
+   - Backend URL `http://10.0.2.2:8000` (that's the PC as seen from LDPlayer) → **Test connection**
+   - Pick your army profile, or type your tag. Optionally add the enemy tag and rules.
+   - Set the opacity (30–100%).
+   - **1) Allow "display over other apps"** (one time).
+   - **2) Start overlay**. The app goes to the background.
+3. In Clash of Clans: war map → open the enemy base → **zoom fully out** → tap **SCOUT THIS BASE**.
+4. Watch the agents' live steps. In 30–120s you get **✔ Scouting completed** (also spoken) with the top 3 plans.
+
+Panel buttons: **◐** cycles opacity (40/55/70/90%), **—** collapses it to a draggable ⚔ bubble (tap the bubble to reopen), **✕** stops the overlay. Drag the panel by its title.
+
+## Attacking: ⚔ START ATTACK
+1. After **Scouting completed**, train your army and start the attack. Stay fully zoomed out and don't pan.
+2. Tap **⚔ START ATTACK**. The overlay hides for a moment while the PC reads your troop bar:
+   - **Your army matches a scouted plan (≥70%):** that plan's deployment script is used.
+   - **Anything else (custom army):** the engine builds the best plan from exactly what you brought.
+3. Rings and labels on screen show **what to drop where**. The timer starts at your **first touch** on the game. If the panel doesn't react to it, tap the timer line.
+4. Each step lights up at its time and is spoken aloud ("Deploy 22× Hog Rider"). The next one shows a countdown. The panel ends with "Attack plan finished", and **■ STOP ATTACK** ends it early.
+
+Positions reuse the scout screenshot's grid, so keep the same zoom as when you scouted.
+
+## Enemy data from the official API
+- **War / CWL:** with your player tag set, the backend reads your clan's current war roster. Gemini reads the enemy's name and map number from the scout screen, and the backend fetches that enemy's profile: TH level and hero levels.
+- **Any other enemy:** type their tag in "Enemy player tag".
+- **Multiplayer battles:** the API can't say who the enemy is, so only the screenshot is used.
+
+The API's TH level always wins over the screenshot's guess. Enemy heroes lower the star chances, ground attacks more than air.
+
+## On a real phone
+Run the backend with `--host 0.0.0.0` and set the URL to your PC's LAN IP (e.g. `http://192.168.1.20:8000`). Capture still happens on the PC through LDPlayer. Reading a phone's own screen (MediaProjection) is a next step.
