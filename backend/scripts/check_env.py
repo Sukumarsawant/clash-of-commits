@@ -27,8 +27,10 @@ def main() -> int:
 
     env = config.ROOT / "backend" / ".env"
     print(f"{mark(env.exists())}backend/.env {'found' if env.exists() else 'missing (copy .env.example)'}")
-    print(f"{mark(bool(config.GEMINI_API_KEY))}GEMINI_API_KEY {'set' if config.GEMINI_API_KEY else 'not set'}"
-          f"  model={config.GEMINI_MODEL} vision={config.GEMINI_VISION_MODEL} use_llm={config.USE_LLM}")
+    from app.llm import providers_from_config
+    provs = providers_from_config()
+    print(f"{mark(bool(provs))}AI chain: " + (" -> ".join(f"{p.name}[{p.kind}] {'/'.join(p.models)}" for p in provs)
+                                               or "no provider (set LLM1_API_KEY or GEMINI_API_KEY)"))
     print(f"{mark(bool(config.COC_API_KEY))}COC_API_KEY {'set' if config.COC_API_KEY else 'not set'}")
     print(f"   inputs: {config.INPUTS_DIR}  db: {config.DB_PATH}")
     if not args.live:
@@ -36,14 +38,16 @@ def main() -> int:
         return 0
 
     failures = 0
-    if config.GEMINI_API_KEY:
-        try:
-            from app.llm import get_llm
-            reply = get_llm().json('Reply with {"ok": true}')
-            print(f"{mark(reply.get('ok') is True)}Gemini replied: {reply}")
-        except Exception as exc:  # noqa: BLE001
-            failures += 1
-            print(f"-- Gemini failed: {exc}")
+    import time
+    for p in provs:  # test every API and model of the fallback chain on its own
+        for m in p.models:
+            t0 = time.time()
+            try:
+                text, _ = p.call(m, 'Reply with {"ok": true}', None, None, "image/png", 30)
+                print(f"OK  {p.name}[{p.kind}] {m}: {text.strip()[:40]}  ({time.time() - t0:.1f}s)")
+            except Exception as exc:  # noqa: BLE001
+                failures += 1
+                print(f"--  {p.name}[{p.kind}] {m}: {str(exc)[:160]}")
     if config.COC_API_KEY:
         if not args.tag:
             print("-- CoC: give --tag or set COC_PLAYER_TAG")

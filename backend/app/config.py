@@ -6,6 +6,10 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / "backend" / ".env")
 
+
+def env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
 # Clash of Clans API (key is bound to your public IP at developer.clashofclans.com)
 COC_API_KEY = os.getenv("COC_API_KEY", "")
 COC_PLAYER_TAG = os.getenv("COC_PLAYER_TAG", "")  # your own tag, used by scripts/check_env.py

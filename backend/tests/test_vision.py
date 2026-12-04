@@ -64,6 +64,18 @@ def test_only_one_town_hall_kept():
     assert [d.type for d in got.defenses].count("TownHall") == 1
 
 
+def test_compact_box_format_and_shrink():
+    resp = {"town_hall_level": 12, "buildings": [["Air Defense", 100, 100, 160, 160, 9], ["Cannon", 700, 700, 760, 760]]}
+    got = vision.layout_from_detections(resp, 1000, 1000, name="t")
+    assert [(d.type, d.level) for d in got.defenses] == [("AirDefense", 9), ("Cannon", None)]
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (1918, 1078)).save(buf, format="PNG")
+    small, mime = vision.shrink(buf.getvalue())
+    assert mime == "image/jpeg" and Image.open(io.BytesIO(small)).size == (1280, 719)
+
+
 def test_no_known_buildings_raises():
     with pytest.raises(vision.VisionError):
         vision.layout_from_detections({"buildings": [{"type": "Statue", "box_2d": [1, 1, 2, 2]}]}, 10, 10, name="t")

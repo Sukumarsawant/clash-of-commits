@@ -54,7 +54,7 @@ def run(state: dict, ctx) -> dict:
     if layout is None:
         img = state["image"]
         if ctx.llm is None:
-            raise RuntimeError("reading a screenshot needs GEMINI_API_KEY (or give a layout JSON)")
+            raise RuntimeError("reading a screenshot needs an AI key: LLM1_API_KEY or GEMINI_API_KEY (or give a layout JSON)")
         ctx.say("Scout", "thought", f"Reading screenshot {img['name']} with Gemini vision…")
         try:
             layout, meta = vision.read_base_full(img["bytes"], img["mime"], ctx.llm, name=img["name"],

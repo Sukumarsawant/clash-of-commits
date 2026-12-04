@@ -8,13 +8,14 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app import army, capture, coc_api, config, enemy, gamedata, memory
+from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics
+from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
 from app.graph import run_battle
 from app.guardrails import control
-from app.llm import get_llm
-from app.schemas import AgentEvent, BaseLayout, OutcomeRequest, RunRequest, ScoutRequest
+from app.llm import get_llm, llm_configured, providers_from_config
+from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
@@ -63,7 +64,9 @@ def health():
 @app.get("/status")
 def status():
     """Which integrations are configured (booleans only, never the keys)."""
-    return {"gemini": bool(config.GEMINI_API_KEY) and config.USE_LLM, "gemini_model": config.GEMINI_MODEL,
+    provs = providers_from_config() if config.USE_LLM else []
+    return {"gemini": bool(provs), "gemini_model": " → ".join(f"{p.name}:{'/'.join(p.models)}" for p in provs),
+            "llm_chain": [{"name": p.name, "kind": p.kind, "models": p.models} for p in provs],
             "coc_api": bool(config.COC_API_KEY), "paused": control.paused,
             "run_token_budget": config.RUN_TOKEN_BUDGET}
 
@@ -171,8 +174,8 @@ def _resolve(req: RunRequest) -> dict:
             raise HTTPException(400, f"layout invalid: {exc}")
     elif req.image_file:
         path = _input_path("bases", req.image_file)
-        if not (config.GEMINI_API_KEY and config.USE_LLM):
-            raise HTTPException(400, "reading a screenshot needs GEMINI_API_KEY in backend/.env; "
+        if not llm_configured():
+            raise HTTPException(400, "reading a screenshot needs an AI key (LLM1_API_KEY or GEMINI_API_KEY) in backend/.env; "
                                      "or pick a layout JSON from inputs/layouts")
         inputs["layout"] = None
         inputs["image"] = {"name": req.image_file, "bytes": path.read_bytes(), "mime": IMAGE_EXT[path.suffix.lower()]}
@@ -285,8 +288,8 @@ async def scout(req: ScoutRequest):
     """The overlay's Start-scouting button: capture (unless image_file given) -> agents -> DB -> 'Scouting completed'."""
     if _run_lock.locked():
         raise HTTPException(409, "a scouting run is already in progress")
-    if not (config.GEMINI_API_KEY and config.USE_LLM):
-        raise HTTPException(400, "scouting reads the screenshot with Gemini: set GEMINI_API_KEY in backend/.env")
+    if not llm_configured():
+        raise HTTPException(400, "scouting reads the screenshot with AI: set LLM1_API_KEY (or GEMINI_API_KEY) in backend/.env")
     image, method = req.image_file, "given"
     if not image:
         try:
@@ -304,6 +307,94 @@ async def scout(req: ScoutRequest):
     await bus.broadcast(AgentEvent(agent="System", type="verdict", content=result["summary"],
                                    data={"scouting_completed": True, "run_id": result["run_id"]}))
     return result
+
+
+@app.post("/attack/start")
+async def attack_start(req: AttackRequest):
+    """START ATTACK on the overlay: read which troops you brought, pick the matching scouted plan (or build the
+    best plan for a custom army) and return the deployment script with screen positions."""
+    run_id = req.run_id or memory.latest_run_id()
+    run = memory.get_run(run_id) if run_id else None
+    if not run or not run.get("layout"):
+        raise HTTPException(404, "no scouting run found: scout the base first")
+    layout = BaseLayout.model_validate(run["layout"])
+    summary = run.get("analysis_summary") or {}
+    notes: list[str] = []
+
+    brought = req.brought
+    if brought is None:
+        image = req.image_file
+        if not image:
+            try:
+                png, _ = await asyncio.to_thread(capture.capture, req.capture_source)
+            except capture.CaptureError as exc:
+                raise HTTPException(503, f"capture failed: {exc}")
+            image = _save_capture(png)
+        brought = await asyncio.to_thread(_read_army_bar, _input_path("bases", image).read_bytes(), notes)
+
+    scenarios = run["scenarios"]
+    best, score = deploy.match_scenario(brought.get("troops", {}), scenarios)
+    if best and score >= 0.7:
+        mode, sc = "suggested", Scenario.model_validate(best)
+        notes.append(f"You brought the '{sc.name}' army ({score:.0%} match): following that plan.")
+    else:
+        mode = "custom"
+        th = (summary.get("attacker") or {}).get("town_hall") or layout.town_hall
+        armory = army.from_custom({"town_hall": th, "troops": brought.get("troops", {}), "spells": brought.get("spells", {}),
+                                   "heroes": brought.get("heroes", []), "siege": brought.get("siege"),
+                                   "capacity_troops": 999, "capacity_spells": 99})
+        a = analyze(layout)
+        a.enemy = summary.get("enemy")
+        ranked = tactics.rank(a, armory, memory.tactic_stats, top=1)
+        if ranked:
+            sc = ranked[0]
+        else:  # nothing in the library resembles this army: plan it generically
+            entry, funnel, phases, drops, warn = tactics.plan_geometry(gamedata.tactics()[1], a, armory.fixed_spells or {},
+                                                                        a.weakest_side["ground"])
+            sc = Scenario(id="custom", name="Custom army", style="mixed", path="ground", army=armory.fixed_army or {},
+                          spells=armory.fixed_spells or {}, heroes=list(armory.heroes), siege=armory.fixed_siege,
+                          housing=0, spell_housing=0, capacity_troops=0, capacity_spells=0,
+                          entry_side=a.weakest_side["ground"], entry_point=entry, funnel=funnel, spell_drops=drops,
+                          phases=phases, availability=1, p1=0.0, p2=0.0, p3=0.0, reasons=[], warnings=warn)
+        sc.deploy = deploy.build(sc, a)
+        notes.append(f"Custom army: best use of what you brought is '{sc.name}'"
+                     + (f" (1★ {sc.p1:.0%}, 2★ {sc.p2:.0%}, 3★ {sc.p3:.0%})." if sc.p1 else "."))
+    steps = deploy.with_screen(sc.deploy, layout)
+    plan = {"scenario": sc.name, "tactic_id": sc.id, "entry_side": sc.entry_side,
+            "p1": sc.p1, "p2": sc.p2, "p3": sc.p3, "steps": steps}
+    attack_id = memory.save_attack(run_id, mode, sc.id, score, brought, plan)
+    await bus.broadcast(AgentEvent(agent="Tactician", type="proposal",
+                                   content=f"Attack #{attack_id} ({mode}): {sc.name} from {sc.entry_side}, "
+                                           f"{len(steps)} deploy steps. " + " ".join(notes)))
+    return {"attack_id": attack_id, "run_id": run_id, "mode": mode, "match": score, "brought": brought,
+            "notes": notes, "screen_mapped": layout.calibration is not None, **plan}
+
+
+def _read_army_bar(png: bytes, notes: list[str]) -> dict:
+    """Crop the troop bar and let the AI chain list what was brought (fast: small image, short answer)."""
+    from PIL import Image
+    import io as _io
+    llm = get_llm()
+    if llm is None:
+        raise HTTPException(400, "reading the troop bar needs an AI key (LLM1_API_KEY or GEMINI_API_KEY)")
+    llm.deadline = time.time() + 60
+    with Image.open(_io.BytesIO(png)) as im:
+        im = im.convert("RGB")
+        bar = im.crop((0, int(im.height * 0.78), im.width, im.height))
+        if bar.width > 1280:
+            bar = bar.resize((1280, round(bar.height * 1280 / bar.width)))
+        buf = _io.BytesIO()
+        bar.save(buf, format="JPEG", quality=85)
+    try:
+        reply = llm.json(deploy.army_bar_prompt(), image=buf.getvalue(), mime="image/jpeg", vision=True)
+    except Exception as exc:
+        raise HTTPException(502, f"could not read the troop bar: {exc}")
+    units = reply.get("units") if isinstance(reply.get("units"), list) else reply.get("buildings", [])
+    brought = deploy.classify(units)
+    notes.append("Brought: " + ", ".join([f"{n}× {k}" for k, n in brought["troops"].items()]
+                                         + [f"{n}× {k}" for k, n in brought["spells"].items()]
+                                         + brought["heroes"] + ([brought["siege"]] if brought["siege"] else [])))
+    return brought
 
 
 def _scout_summary(r: dict) -> str:

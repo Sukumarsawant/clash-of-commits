@@ -18,6 +18,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     monkeypatch.setattr(config, "COC_API_KEY", "")
     monkeypatch.setattr(config, "STEP_DELAY", 0)
+    for n in (1, 2, 3):  # ignore the real provider settings in backend/.env
+        for k in ("API_KEY", "KIND", "MODEL", "FALLBACK_MODEL", "BASE_URL"):
+            monkeypatch.delenv(f"LLM{n}_{k}", raising=False)
 
 
 def load_json(rel: str) -> dict:

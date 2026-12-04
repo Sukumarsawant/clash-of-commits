@@ -1,0 +1,142 @@
+"""Deployment script: which unit, how many, where (tile + screen position) and when (seconds after
+your first drop). Built from a plan's army + this base's geometry (entry side, funnels, spell targets).
+Works for every preloaded tactic and for any custom army (role-based)."""
+from __future__ import annotations
+
+import math
+
+from app import gamedata
+from app.schemas import GRID, Analysis, BaseLayout, DeployStep, Point, Scenario
+
+BREAKERS = {"Wall Breaker", "Super Wall Breaker"}
+TANKS = {"Giant", "Golem", "P.E.K.K.A", "Lava Hound", "Ice Golem", "Yeti", "Super Yeti", "Electro Titan",
+         "Root Rider", "Ice Hound", "Super Giant"}
+FUNNEL = {"Baby Dragon", "Wizard", "Valkyrie", "Minion", "Barbarian", "Archer", "Super Barbarian", "Super Minion"}
+SUPPORT = {"Healer", "Druid", "Apprentice Warden"}
+
+
+def _out(p: Point, core: Point, d: float = 3.0) -> Point:
+    """Push a point d tiles away from the core (troops must be dropped outside the base edge)."""
+    vx, vy = p.x - core.x, p.y - core.y
+    n = math.hypot(vx, vy) or 1.0
+    return Point(x=round(min(max(p.x + vx / n * d, 0.5), GRID - 0.5), 1),
+                 y=round(min(max(p.y + vy / n * d, 0.5), GRID - 0.5), 1))
+
+
+def _split(n: int, k: int) -> list[int]:
+    k = max(1, min(k, n))
+    return [n // k + (1 if i < n % k else 0) for i in range(k)]
+
+
+def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
+    core = a.core
+    entry = sc.entry_point
+    fl, fr = (_out(sc.funnel[0], core), _out(sc.funnel[1], core)) if len(sc.funnel) == 2 else (entry, entry)
+    qc = sc.id.startswith("qc_")
+    steps: list[DeployStep] = []
+
+    def add(t, kind, unit, count, p: Point, note):
+        if count > 0:
+            steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=p.x, y=p.y, note=note))
+
+    nearest_ad = min((th for th in a.key_threats if th.type == "AirDefense"),
+                     key=lambda th: (th.x - entry.x) ** 2 + (th.y - entry.y) ** 2, default=None)
+    t_main = 45 if qc else 25
+    for unit, n in sc.army.items():
+        if unit in BREAKERS:
+            add(0, "troop", unit, n, entry, "open the wall in front of the entry")
+        elif unit == "Lava Hound" and nearest_ad:
+            add(t_main - 10, "troop", unit, n, _out(Point(x=nearest_ad.x, y=nearest_ad.y), core, 6), "tank the nearest Air Defense")
+        elif unit in TANKS:
+            add(10, "troop", unit, n, entry, "tank in front, take the first hits")
+        elif unit in FUNNEL:
+            a1, a2 = _split(n, 2) if n > 1 else (n, 0)
+            add(5, "troop", unit, a1, fl, "clear the left funnel")
+            add(6, "troop", unit, a2, fr, "clear the right funnel")
+        elif unit in SUPPORT:
+            add(1 if qc and unit == "Healer" else t_main + 5, "troop", unit, n, entry,
+                "behind the Queen" if qc and unit == "Healer" else "behind the main pack")
+        else:  # main damage dealers: spread over three lanes between the funnels
+            for lane, (cnt, p) in enumerate(zip(_split(n, 3), (fl, entry, fr))):
+                add(t_main + lane, "troop", unit, cnt, p, "main push toward the core")
+    hero_at = {"Archer Queen": (0 if qc else 60, entry if qc else fl),
+               "Barbarian King": (t_main + 15, fr), "Grand Warden": (t_main + 8, entry),
+               "Royal Champion": (t_main + 40, fr), "Minion Prince": (t_main + 20, fl)}
+    for h in sc.heroes:
+        t, p = hero_at.get(h, (t_main + 20, entry))
+        add(t, "hero", h, 1, p, "Queen charge" if qc and h == "Archer Queen" else "support the push / clean up")
+    if sc.siege:
+        add(t_main + 10, "siege", sc.siege, 1, entry, "carry the Clan Castle troops into the core")
+    used: dict[str, int] = {}
+    for d in sc.spell_drops:
+        if used.get(d.spell, 0) < sc.spells.get(d.spell, 0):
+            used[d.spell] = used.get(d.spell, 0) + 1
+            add(d.t, "spell", d.spell, 1, Point(x=d.x, y=d.y), d.why)
+    for spell, n in sc.spells.items():  # spells without a planned target: keep for the core
+        add(110, "spell", spell, n - used.get(spell, 0), core, "spare: use on the core / where troops stall")
+    return sorted(steps, key=lambda s: (s.t, s.kind != "troop"))
+
+
+def with_screen(steps: list[DeployStep], layout: BaseLayout) -> list[dict]:
+    """Add screen positions (fractions 0-1 of the screenshot) using the scouting calibration."""
+    cal = layout.calibration
+    out = []
+    for s in steps:
+        d = s.model_dump()
+        if cal:
+            px, py = cal.to_image(s.x, s.y)
+            d["u"], d["v"] = round(min(max(px / cal.image_w, 0), 1), 4), round(min(max(py / cal.image_h, 0), 1), 4)
+        else:
+            d["u"] = d["v"] = None
+        out.append(d)
+    return out
+
+
+# ---------- what did the player bring? ----------
+
+def housing_of(units: dict[str, int]) -> int:
+    t = gamedata.troops()
+    return sum(t.get(n, {}).get("housing", 0) * c for n, c in units.items())
+
+
+def match_scenario(brought: dict[str, int], scenarios: list[dict]) -> tuple[dict | None, float]:
+    """Best saved plan for the troops actually brought: share of that plan's army housing you have."""
+    best, score = None, 0.0
+    for s in scenarios:
+        need = housing_of(s["army"]) or 1
+        have = sum(min(brought.get(u, 0), c) * gamedata.troops().get(u, {}).get("housing", 0) for u, c in s["army"].items())
+        if have / need > score:
+            best, score = s, have / need
+    return best, round(score, 2)
+
+
+def classify(units: list[dict]) -> dict[str, dict]:
+    """Split a raw troop-bar reading into troops / spells / heroes / siege with canonical names."""
+    troops, spells, heroes, sieges = gamedata.troops(), gamedata.spells(), set(gamedata.heroes()), set(gamedata.sieges())
+    canon = {n.lower(): n for n in [*troops, *spells, *heroes, *sieges]}
+    canon.update({n.lower().replace(" spell", ""): n for n in spells})
+    out = {"troops": {}, "spells": {}, "heroes": [], "siege": None}
+    for u in units:
+        if not isinstance(u, dict):
+            continue
+        name = canon.get(str(u.get("name", "")).strip().lower())
+        cnt = u.get("count") if isinstance(u.get("count"), int) and u["count"] > 0 else 1
+        if not name:
+            continue
+        if name in heroes:
+            out["heroes"].append(name)
+        elif name in sieges:
+            out["siege"] = name
+        elif name in spells:
+            out["spells"][name] = out["spells"].get(name, 0) + cnt
+        else:
+            out["troops"][name] = out["troops"].get(name, 0) + cnt
+    return out
+
+
+def army_bar_prompt() -> str:
+    names = sorted([*gamedata.troops(), *gamedata.spells(), *gamedata.heroes(), *gamedata.sieges()])
+    return ("This is the bottom of a Clash of Clans ATTACK screen: the bar of troops, heroes, siege machine and "
+            "spells the player brought, each card with a 'x12'-style count (heroes and siege have no count).\n"
+            f"Use only these names: {', '.join(names)}.\n"
+            "Return JSON only: {\"units\": [{\"name\": str, \"count\": int}]}")

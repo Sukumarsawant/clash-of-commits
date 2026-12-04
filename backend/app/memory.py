@@ -29,7 +29,26 @@ CREATE TABLE IF NOT EXISTS outcomes (
   tactic_id TEXT NOT NULL, defender_th INTEGER,
   stars INTEGER NOT NULL, destruction REAL NOT NULL, notes TEXT, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attacks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES runs(id),
+  created REAL NOT NULL, mode TEXT, tactic_id TEXT, match REAL,
+  brought TEXT, plan TEXT
+);
 """
+
+
+def save_attack(run_id: int, mode: str, tactic_id: str | None, match: float, brought: dict, plan: dict) -> int:
+    with closing(connect()) as c, c:
+        cur = c.execute("INSERT INTO attacks (run_id, created, mode, tactic_id, match, brought, plan) VALUES (?,?,?,?,?,?,?)",
+                        (run_id, time.time(), mode, tactic_id, match, json.dumps(brought), json.dumps(plan)))
+        return cur.lastrowid
+
+
+def latest_run_id() -> int | None:
+    with closing(connect()) as c:
+        r = c.execute("SELECT id FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    return r["id"] if r else None
 
 
 def connect() -> sqlite3.Connection:

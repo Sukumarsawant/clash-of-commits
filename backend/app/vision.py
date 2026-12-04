@@ -32,11 +32,22 @@ def _prompt(context: str = "") -> str:
         "Estimate each defense's level from its look (higher levels look bigger, darker, more gold/purple); "
         "levels cannot exceed what the Town Hall level allows. Use null if you cannot tell.\n"
         "Also read the enemy player's name and their war map number if shown on screen.\n"
-        "Return JSON only: {\"town_hall_level\": int or null, \"enemy_name\": str or null, "
-        "\"map_position\": int or null, \"buildings\": [{\"type\": str, "
-        "\"box_2d\": [ymin, xmin, ymax, xmax], \"level\": int or null, \"confidence\": number 0-1}]}\n"
-        "box_2d is normalised to 0-1000."
+        "Return compact JSON only: {\"town_hall_level\": int or null, \"enemy_name\": str or null, "
+        "\"map_position\": int or null, \"buildings\": [[type, ymin, xmin, ymax, xmax, level or null], ...]}\n"
+        "Box coordinates are normalised to 0-1000. No other text."
     )
+
+
+def shrink(data: bytes, max_w: int = 1280) -> tuple[bytes, str]:
+    """Smaller upload = faster answer. Boxes come back normalised (0-1000), so size doesn't change the maths."""
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        im = im.convert("RGB")
+        if im.width > max_w:
+            im = im.resize((max_w, round(im.height * max_w / im.width)), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, format="JPEG", quality=85)
+    return out.getvalue(), "image/jpeg"
 
 
 def image_size(data: bytes) -> tuple[int, int]:
@@ -50,6 +61,11 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
     iso = iso_ratio or config.ISO_RATIO
     dets = []
     for b in resp.get("buildings", []):
+        if isinstance(b, list) and len(b) >= 5:  # compact form: [type, ymin, xmin, ymax, xmax, level?, conf?]
+            b = {"type": b[0], "box_2d": b[1:5], "level": b[5] if len(b) > 5 else None,
+                 "confidence": b[6] if len(b) > 6 else 0.8}
+        if not isinstance(b, dict):
+            continue
         box = b.get("box_2d")
         if not box or len(box) != 4:
             continue
@@ -142,7 +158,8 @@ def read_base_full(image: bytes, mime: str, llm, *, name: str, fallback_th: int 
     if was_cached:
         resp = _json.loads(cache.read_text(encoding="utf-8"))
     else:
-        resp = llm.json(_prompt(context), image=image, mime=mime, vision=True)
+        small, small_mime = shrink(image)
+        resp = llm.json(_prompt(context), image=small, mime=small_mime, vision=True)
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(_json.dumps(resp), encoding="utf-8")
     w, h = image_size(image)

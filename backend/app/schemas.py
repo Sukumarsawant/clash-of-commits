@@ -155,6 +155,23 @@ class Phase(BaseModel):
     text: str
 
 
+class DeployStep(BaseModel):
+    t: int                      # seconds after your first drop
+    kind: Literal["troop", "spell", "hero", "siege"]
+    unit: str
+    count: int = 1
+    x: float                    # tile on the 44x44 grid
+    y: float
+    note: str = ""
+
+
+class AttackRequest(BaseModel):
+    run_id: int | None = None          # the scouting run; default: the latest one
+    image_file: str | None = None      # attack-screen screenshot already captured (else capture now)
+    capture_source: str | None = None
+    brought: dict | None = None        # skip reading the troop bar: {"troops": {...}, "spells": {...}, "heroes": [...], "siege": ...}
+
+
 class Scenario(BaseModel):
     id: str
     name: str
@@ -184,6 +201,7 @@ class Scenario(BaseModel):
     memory: dict | None = None
     z: float = 0.0  # engine score behind p1/p2/p3 (the strategist may shift it a little)
     personalized: bool = False  # True when the strategist rewrote the plan for this base
+    deploy: list[DeployStep] = Field(default_factory=list)  # who/where/when, filled after approval
 
 
 class Issue(BaseModel):

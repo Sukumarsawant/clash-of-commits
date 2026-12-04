@@ -5,7 +5,7 @@ assembles the final briefing from the approved, validated plan.
 """
 from __future__ import annotations
 
-from app import memory
+from app import deploy, memory
 
 
 def _briefing(s, alts, enemy: dict | None) -> str:
@@ -33,6 +33,8 @@ def run(state: dict, ctx) -> dict:
         briefing = "No approved plan. Change the army or the rules and run again."
     else:
         briefing = _briefing(scenarios[0], scenarios[1:], a.enemy)
+    for s in scenarios:  # who/where/when script, used later by START ATTACK
+        s.deploy = deploy.build(s, a)
 
     run_id = memory.save_run(
         base_name=layout.name, defender_th=a.town_hall,
@@ -40,7 +42,8 @@ def run(state: dict, ctx) -> dict:
         approved=bool(state.get("approved")), rules=state.get("rules", []), briefing=briefing,
         layout=layout.model_dump(),
         analysis_summary={"air_share": a.air_share, "weakest_side": a.weakest_side, "counts": a.counts,
-                          "enemy": a.enemy},
+                          "enemy": a.enemy, "attacker": armory.model_dump(),
+                          "rules": state.get("rules", [])},
         scenarios=[s.model_dump() for s in scenarios])
     ctx.say("Reviewer", "verdict", briefing, round=state.get("round", 0),
             data={"run_id": run_id, "approved": bool(state.get("approved"))})
