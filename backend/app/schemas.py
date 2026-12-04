@@ -303,7 +303,17 @@ class OutcomeRequest(BaseModel):
     notes: str = ""
 
 
-# ---------- village mode (next phase) ----------
+# ---------- village mode ----------
+
+class VillageRequest(BaseModel):
+    village_file: str | None = None     # inputs/villages/<name>
+    player_tag: str | None = None       # official API profile (no builder/lab timers: assumed idle)
+    village: dict | None = None         # raw village JSON export
+    rules: list[str] | None = None      # overrides the rules saved in the village file
+    war_start: str | None = None        # ISO time of the next war (overrides the file)
+    war_type: str | None = None         # regular | CWL
+    now: str | None = None              # ISO time to plan from (default: now)
+
 
 class UpgradeItem(BaseModel):
     what: str

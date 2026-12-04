@@ -42,9 +42,9 @@ class State(TypedDict, total=False):
     run_id: int
 
 
-def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
+def _guard(ctx: Ctx, control: Control | None, delay: float):
     def wrap(name, fn):
-        def node(state: State) -> dict:
+        def node(state):
             if control is not None and control.cancelled:
                 raise RunCancelled()
             if control is not None and control.paused:
@@ -57,6 +57,11 @@ def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
                 time.sleep(delay)
             return fn(state, ctx)
         return node
+    return wrap
+
+
+def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
+    wrap = _guard(ctx, control, delay)
 
     def after_scout_critic(state: State) -> str:
         return "scout" if state.get("rescout_hint") else "tactician"
@@ -82,4 +87,45 @@ def run_battle(inputs: State, ctx: Ctx, control: Control | None = None, delay: f
     init: State = {"round": 0, "issues": [], "excluded": [], "rules": [], **inputs}
     final = build_graph(ctx, control, delay).invoke(init, {"recursion_limit": 30})
     ctx.say("System", "system", f"Session finished. LLM tokens used: {ctx.tokens()}")
+    return final
+
+
+# ---------- village mode: Village Scout -> Economist <-> Chief Reviewer ----------
+
+class VillageGraphState(TypedDict, total=False):
+    village: Any          # economy.VillageState
+    history: dict
+    failed_units: dict
+    plan: Any             # economy.VillagePlan
+    candidates: list
+    llm_note: str | None
+    excluded: list[str]
+    issues: list
+    round: int
+    approved: bool
+    done: bool
+    briefing: str
+    plan_id: int
+
+
+def build_village_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
+    wrap = _guard(ctx, control, delay)
+    g = StateGraph(VillageGraphState)
+    for name in ("village_scout", "economist", "chief_reviewer"):
+        g.add_node(name, wrap(name, getattr(agents, name).run))
+    g.add_edge(START, "village_scout")
+    g.add_edge("village_scout", "economist")
+    g.add_edge("economist", "chief_reviewer")
+    g.add_conditional_edges("chief_reviewer", lambda s: END if s.get("done") else "economist",
+                            {"economist": "economist", END: END})
+    return g.compile()
+
+
+def run_village(inputs: VillageGraphState, ctx: Ctx, control: Control | None = None,
+                delay: float = 0.0) -> VillageGraphState:
+    ctx.say("System", "system", "Village planning session started"
+            + (" (LLM on)" if ctx.llm is not None else " (deterministic mode: no LLM key)"), mode="village")
+    init: VillageGraphState = {"round": 0, "excluded": [], **inputs}
+    final = build_village_graph(ctx, control, delay).invoke(init, {"recursion_limit": 20})
+    ctx.say("System", "system", f"Session finished. LLM tokens used: {ctx.tokens()}", mode="village")
     return final

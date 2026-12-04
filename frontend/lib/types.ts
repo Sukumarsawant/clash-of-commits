@@ -101,3 +101,22 @@ export type RunResult = {
 
 export type Inputs = { bases: string[]; layouts: string[]; profiles: string[]; armies: string[] };
 export type Status = { gemini: boolean; gemini_model: string; coc_api: boolean; paused: boolean; run_token_budget: number };
+
+// ---------- village mode (mirrors backend/app/economy.py) ----------
+export type Upgrade = {
+  id: string; name: string; kind: string; slot: string; from_level: number; to_level: number;
+  hours: number; resource: string; cost: number; score: number; reasons: string[]; offense: boolean;
+};
+export type Assignment = { upgrade: Upgrade; slot_id: string; start: number; end: number; boost: string | null };
+export type VillagePlan = {
+  assignments: Assignment[]; skipped: { id: string; name: string; why: string }[];
+  idle: string[]; magic: string[]; loot: string[];
+};
+export type VillageState = {
+  tag: string; name: string; town_hall: number; now: number;
+  war: { start: number | null; type: string }; rules: string[]; notes: string[];
+};
+export type VillageResult = {
+  plan_id: number; approved: boolean; rounds: number; briefing: string; tokens: number;
+  village: VillageState; plan: VillagePlan; issues: { severity: string; message: string }[];
+};

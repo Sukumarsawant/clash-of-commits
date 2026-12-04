@@ -8,6 +8,9 @@ const AGENT_COLOR: Record<string, string> = {
   Tactician: "text-amber-400",
   Critic: "text-fuchsia-400",
   Reviewer: "text-emerald-400",
+  "Village Scout": "text-sky-300",
+  Economist: "text-orange-400",
+  "Chief Reviewer": "text-emerald-300",
   System: "text-zinc-400",
   Human: "text-zinc-200",
 };

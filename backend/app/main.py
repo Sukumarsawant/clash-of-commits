@@ -8,21 +8,22 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics, vision
+from app import army, capture, coc_api, config, deploy, economy, enemy, gamedata, memory, tactics, vision
 from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
-from app.graph import run_battle
+from app.graph import run_battle, run_village
 from app.guardrails import RunCancelled, control
 from app.llm import get_llm, llm_configured, providers_from_config
-from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest
+from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest, VillageRequest
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
-SUBDIRS = {"bases": set(IMAGE_EXT), "layouts": {".json"}, "profiles": {".json"}, "armies": {".json"}}
+SUBDIRS = {"bases": set(IMAGE_EXT), "layouts": {".json"}, "profiles": {".json"}, "armies": {".json"},
+           "villages": {".json"}}
 MAX_UPLOAD = 10 * 1024 * 1024
 _run_lock = asyncio.Lock()
 
@@ -240,6 +241,23 @@ async def cancel_run():
 
 
 async def _execute(inputs: dict) -> dict:
+    final, ctx = await _run_threaded(run_battle, inputs)
+    return {
+        "run_id": final.get("run_id"),
+        "approved": bool(final.get("approved")),
+        "rounds": final.get("round", 0),
+        "briefing": final.get("briefing", ""),
+        "layout": final["layout"].model_dump(),
+        "analysis": final["analysis"].model_dump(),
+        "scenarios": [s.model_dump() for s in final.get("scenarios", [])],
+        "issues": [i.model_dump() for i in final.get("issues", [])],
+        "events": len(bus.history),
+        "tokens": ctx.tokens(),
+        "framing": final.get("framing"),
+    }
+
+
+async def _run_threaded(runner, inputs: dict):
     global _run_seq
     async with _run_lock:
         loop = asyncio.get_running_loop()
@@ -257,7 +275,7 @@ async def _execute(inputs: dict) -> dict:
                   fetch_player=lambda tag: coc_api.get_player_cached(tag)[0])
         if ctx.llm is not None:
             ctx.llm.cancelled = ctx.cancelled
-        task = asyncio.ensure_future(asyncio.to_thread(run_battle, inputs, ctx, control, config.STEP_DELAY))
+        task = asyncio.ensure_future(asyncio.to_thread(runner, inputs, ctx, control, config.STEP_DELAY))
         try:
             while not task.done():  # wake up often so CANCEL answers at once, not when Gemini finally replies
                 await asyncio.wait({task}, timeout=0.3)
@@ -273,20 +291,47 @@ async def _execute(inputs: dict) -> dict:
         except Exception as exc:  # surface agent failures on the board and to the caller
             await bus.broadcast(AgentEvent(agent="System", type="error", content=str(exc)))
             raise HTTPException(500, f"run failed: {exc}")
+    return final, ctx
 
+
+# ---------- village mode ----------
+
+@app.post("/village/run")
+async def village_run(req: VillageRequest):
+    if _run_lock.locked():
+        raise HTTPException(409, "a run is already in progress")
+    if req.village is not None:
+        raw = req.village
+    elif req.village_file:
+        raw = _read_json("villages", req.village_file)
+    elif req.player_tag:
+        raw, source = _player(req.player_tag)
+        raw = {**raw, "source": source}
+    else:
+        raise HTTPException(400, "give a village: village_file, player_tag or village")
+    try:
+        v = economy.normalize(raw, now=economy._ts(req.now), rules=req.rules,
+                              war_start=req.war_start, war_type=req.war_type)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(400, f"village data invalid: {exc}")
+    final, ctx = await _run_threaded(run_village, {"village": v})
+    plan = final.get("plan") or economy.VillagePlan()
     return {
-        "run_id": final.get("run_id"),
+        "plan_id": final.get("plan_id"),
         "approved": bool(final.get("approved")),
         "rounds": final.get("round", 0),
         "briefing": final.get("briefing", ""),
-        "layout": final["layout"].model_dump(),
-        "analysis": final["analysis"].model_dump(),
-        "scenarios": [s.model_dump() for s in final.get("scenarios", [])],
-        "issues": [i.model_dump() for i in final.get("issues", [])],
-        "events": len(bus.history),
+        "village": v.model_dump(),
+        "plan": plan.model_dump(),
+        "candidates": final.get("candidates", []),
+        "issues": final.get("issues", []),
         "tokens": ctx.tokens(),
-        "framing": final.get("framing"),
     }
+
+
+@app.get("/village/plans")
+def village_plans():
+    return memory.list_village_plans()
 
 
 # ---------- emulator scouting (LDPlayer 9) ----------

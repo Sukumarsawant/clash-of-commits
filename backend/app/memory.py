@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS outcomes (
   tactic_id TEXT NOT NULL, defender_th INTEGER,
   stars INTEGER NOT NULL, destruction REAL NOT NULL, notes TEXT, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS village_plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created REAL NOT NULL, tag TEXT, town_hall INTEGER,
+  approved INTEGER NOT NULL, rules TEXT, briefing TEXT,
+  levels TEXT, plan TEXT
+);
 CREATE TABLE IF NOT EXISTS attacks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id INTEGER NOT NULL REFERENCES runs(id),
@@ -132,3 +138,48 @@ def get_run(run_id: int) -> dict | None:
     d["scenarios"] = [json.loads(s["scenario"]) for s in sugg]
     d["outcomes"] = [dict(o) for o in outs]
     return d
+
+
+# ---------- village mode ----------
+
+def save_village_plan(*, tag: str, town_hall: int, approved: bool, rules: list[str], briefing: str,
+                      levels: dict, plan: dict) -> int:
+    with closing(connect()) as c, c:
+        cur = c.execute("INSERT INTO village_plans (created, tag, town_hall, approved, rules, briefing, levels, plan)"
+                        " VALUES (?,?,?,?,?,?,?,?)",
+                        (time.time(), tag, town_hall, int(approved), json.dumps(rules), briefing,
+                         json.dumps(levels), json.dumps(plan)))
+        return cur.lastrowid
+
+
+def last_village_plan(tag: str) -> dict | None:
+    with closing(connect()) as c:
+        r = c.execute("SELECT * FROM village_plans WHERE tag=? ORDER BY id DESC LIMIT 1", (tag,)).fetchone()
+    if r is None:
+        return None
+    d = dict(r)
+    for k in ("rules", "levels", "plan"):
+        d[k] = json.loads(d[k]) if d[k] else None
+    return d
+
+
+def list_village_plans(limit: int = 20) -> list[dict]:
+    with closing(connect()) as c:
+        rows = c.execute("SELECT id, created, tag, town_hall, approved, briefing FROM village_plans"
+                         " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def failed_army_units(limit: int = 30) -> dict[str, int]:
+    """Troops/spells that were in attacks the player reported as 0-1 stars: the economist levels them first."""
+    with closing(connect()) as c:
+        rows = c.execute(
+            "SELECT s.army, s.spells FROM outcomes o JOIN suggestions s"
+            " ON s.run_id=o.run_id AND s.tactic_id=o.tactic_id WHERE o.stars <= 1"
+            " ORDER BY o.created DESC LIMIT ?", (limit,)).fetchall()
+    out: dict[str, int] = {}
+    for r in rows:
+        for col in ("army", "spells"):
+            for name in json.loads(r[col] or "{}"):
+                out[name] = out.get(name, 0) + 1
+    return out

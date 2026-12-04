@@ -2,22 +2,49 @@
   "synthetic": true,
   "tag": "#SAMPLE01",
   "name": "Sample Village 1",
+  "now": "2026-12-04T12:00:00Z",
   "townHallLevel": 16,
   "builders": [
     {"id": 1, "busy_until": "2026-12-04T15:00:00Z", "task": "Archer Tower 21"},
-    {"id": 2, "busy_until": "2026-12-04T15:30:00Z", "task": "Cannon 22"},
-    {"id": 3, "busy_until": null, "task": null}
+    {"id": 2, "busy_until": "2026-12-04T15:00:00Z", "task": "Cannon 22"},
+    {"id": 3, "busy_until": null, "task": null},
+    {"id": 4, "busy_until": "2026-12-06T10:00:00Z", "task": "Scattershot 4"},
+    {"id": 5, "busy_until": "2026-12-08T02:00:00Z", "task": "Inferno Tower 10"},
+    {"id": 6, "busy_until": "2026-12-05T20:00:00Z", "task": "Wizard Tower 16"}
   ],
   "laboratory": {"busy_until": null, "task": null},
   "heroes": [
-    {"name": "Barbarian King", "level": 85, "maxLevel": 90},
-    {"name": "Archer Queen", "level": 88, "maxLevel": 90},
-    {"name": "Grand Warden", "level": 62, "maxLevel": 65}
+    {"name": "Barbarian King", "level": 85, "maxLevel": 95},
+    {"name": "Archer Queen", "level": 88, "maxLevel": 95},
+    {"name": "Grand Warden", "level": 62, "maxLevel": 70},
+    {"name": "Royal Champion", "level": 40, "maxLevel": 45}
   ],
   "troops": [
-    {"name": "Dragon", "level": 9, "maxLevel": 10},
-    {"name": "Valkyrie", "level": 10, "maxLevel": 11}
+    {"name": "Dragon", "level": 9, "maxLevel": 12},
+    {"name": "Balloon", "level": 10, "maxLevel": 11},
+    {"name": "Valkyrie", "level": 10, "maxLevel": 11},
+    {"name": "Healer", "level": 8, "maxLevel": 9},
+    {"name": "Root Rider", "level": 2, "maxLevel": 3},
+    {"name": "Barbarian", "level": 11, "maxLevel": 12}
   ],
+  "spells": [
+    {"name": "Rage Spell", "level": 5, "maxLevel": 6},
+    {"name": "Freeze Spell", "level": 6, "maxLevel": 7},
+    {"name": "Poison Spell", "level": 9, "maxLevel": 11}
+  ],
+  "heroEquipment": [
+    {"name": "Giant Gauntlet", "level": 15, "maxLevel": 27},
+    {"name": "Royal Gem", "level": 12, "maxLevel": 18}
+  ],
+  "buildings": [
+    {"name": "Monolith", "level": 2, "maxLevel": 3},
+    {"name": "Air Defense", "level": 13, "maxLevel": 14},
+    {"name": "Gold Mine", "level": 15, "maxLevel": 16, "kind": "resource"}
+  ],
+  "resources": {"gold": 17500000, "elixir": 9000000, "dark": 180000},
+  "storage": {"gold": 19000000, "elixir": 19000000, "dark": 400000},
+  "magic_items": {"Book of Heroes": 0, "Research Potion": 1, "Builder Potion": 1, "Book of Everything": 1},
+  "favorite_army": ["Dragon", "Balloon", "Rage Spell", "Freeze Spell"],
   "war_schedule": {"next_war_start": "2026-12-07T08:00:00Z", "type": "CWL"},
-  "rules": ["no hero upgrades during CWL"]
+  "rules": ["no hero upgrades during CWL", "prioritize offense over defenses"]
 }

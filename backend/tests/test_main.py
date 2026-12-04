@@ -102,3 +102,13 @@ def test_cancel_stops_a_running_scout_and_next_run_works(monkeypatch):
     monkeypatch.setattr(config, "STEP_DELAY", 0)
     time.sleep(2.5)  # let the orphaned thread reach its checkpoint
     assert c.post("/run", json=BODY).status_code == 200
+
+
+def test_village_run_endpoint():
+    c = client()
+    r = c.post("/village/run", json={"village_file": "village_01.json"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["approved"] and body["plan"]["assignments"] and body["briefing"]
+    assert c.get("/village/plans").json()[0]["id"] == body["plan_id"]
+    assert "village_01.json" in c.get("/inputs").json()["villages"]

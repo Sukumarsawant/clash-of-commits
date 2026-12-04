@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import VillagePanel from "@/components/VillagePanel";
 
 type AgentEvent = {
   agent: string;
@@ -87,6 +88,17 @@ export default function WarRoom() {
           {!running && <span aria-hidden="true">→</span>}
         </button>
       </section>
+      <section className="war-room__controls" aria-label="Human override">
+        <div>
+          <span className="eyebrow eyebrow--dark">HUMAN OVERRIDE</span>
+          <h2>Pause the agents between steps</h2>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="button war-room__button" onClick={() => fetch(`${API}/control/pause`, { method: "POST" })}>Pause</button>
+          <button className="button war-room__button" onClick={() => fetch(`${API}/control/resume`, { method: "POST" })}>Resume</button>
+        </div>
+      </section>
+      <VillagePanel disabled={!connected} />
       {error && <p className="war-room__error" role="alert">{error}</p>}
       {events.length === 0 ? (
         <div className="war-room__empty">
