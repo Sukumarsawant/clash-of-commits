@@ -86,6 +86,11 @@ def main() -> int:
     shutil.copy(BUILD / "base.apk", BUILD / "unaligned.apk")
     with zipfile.ZipFile(BUILD / "unaligned.apk", "a", zipfile.ZIP_DEFLATED) as z:
         z.write(BUILD / "classes.dex", "classes.dex")
+        assets_dir = HERE / "assets"
+        if assets_dir.is_dir():
+            for asset in sorted(assets_dir.rglob("*")):
+                if asset.is_file():
+                    z.write(asset, f"assets/{asset.relative_to(assets_dir).as_posix()}")
     print("5/6 zipalign")
     run(tool("zipalign"), "-f", "-p", "4", str(BUILD / "unaligned.apk"), str(BUILD / "aligned.apk"))
     print("6/6 sign")

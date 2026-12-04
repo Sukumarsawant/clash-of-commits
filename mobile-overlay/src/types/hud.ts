@@ -1,3 +1,5 @@
+import type { ClashAssetKind } from '../data/clashAssets';
+
 export type HudSection = 'overview' | 'strategy';
 export type ScanState = 'idle' | 'analyzing' | 'ready';
 
@@ -30,6 +32,9 @@ export interface AttackStep {
   phase: string;
   instruction: string;
   timing: string;
+  kind?: ClashAssetKind;
+  unit?: string;
+  count?: number;
 }
 
 export interface TimerItem {
@@ -46,15 +51,32 @@ export interface ArmyUnit {
   role: 'tank' | 'funnel' | 'core' | 'spell' | 'hero' | 'siege';
 }
 
+export interface UnitBadge {
+  name: string;
+  count: string;
+  kind: ClashAssetKind;
+  level?: number;
+  imageUrl?: string;
+}
+
+export interface StarChances {
+  oneStar: number;
+  twoStar: number;
+  threeStar: number;
+}
+
 export interface TacticalScenario {
   id: string;
   label: string;
   gameStatus: 'War Scout' | 'Multiplayer Raid' | 'Home Village';
+  playerTag?: string;
+  entrySide?: string;
   townHallEstimate: number;
   thConfidence: string;
   baseArchetype: string;
   recommendedStrategy: string;
   winEstimate: string;
+  starChances: StarChances;
   summary: string;
   resources: {
     gold: string;
@@ -75,6 +97,12 @@ export interface TacticalScenario {
   };
   availableTroops: string[];
   armyComposition: ArmyUnit[];
+  recommendedUnits: {
+    troops: UnitBadge[];
+    spells: UnitBadge[];
+    heroes: UnitBadge[];
+    siege: UnitBadge[];
+  };
   deploymentNotes: string[];
   detectedBuildings: DetectedBuilding[];
   targetPriorities: TargetPriority[];

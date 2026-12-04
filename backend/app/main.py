@@ -274,6 +274,17 @@ async def _execute(inputs: dict) -> dict:
             await bus.broadcast(AgentEvent(agent="System", type="error", content=str(exc)))
             raise HTTPException(500, f"run failed: {exc}")
 
+    scenarios_out = []
+    for s in final.get("scenarios", []):
+        sd = s.model_dump()
+        sd["units"] = deploy.format_army_for_overlay(s.army, s.spells, s.heroes, s.siege)
+        for step in sd.get("deploy", []):
+            asset = deploy.unit_asset(step.get("unit", ""), step.get("kind"))
+            step["unit"] = asset["name"]
+            step["slug"] = asset["slug"]
+            step["image_url"] = asset["image_url"]
+        scenarios_out.append(sd)
+
     return {
         "run_id": final.get("run_id"),
         "approved": bool(final.get("approved")),
@@ -281,7 +292,7 @@ async def _execute(inputs: dict) -> dict:
         "briefing": final.get("briefing", ""),
         "layout": final["layout"].model_dump(),
         "analysis": final["analysis"].model_dump(),
-        "scenarios": [s.model_dump() for s in final.get("scenarios", [])],
+        "scenarios": scenarios_out,
         "issues": [i.model_dump() for i in final.get("issues", [])],
         "events": len(bus.history),
         "tokens": ctx.tokens(),
@@ -384,7 +395,8 @@ async def attack_start(req: AttackRequest):
     scenarios = run["scenarios"]
     best, score = deploy.match_scenario(brought.get("troops", {}), scenarios)
     if best and score >= 0.7:
-        mode, sc = "suggested", Scenario.model_validate(best)
+        mode = "suggested"
+        sc = deploy.sync_brought(Scenario.model_validate(best), brought)
         notes.append(f"You brought the '{sc.name}' army ({score:.0%} match): following that plan.")
     else:
         mode = "custom"
@@ -407,12 +419,14 @@ async def attack_start(req: AttackRequest):
         sc.deploy = deploy.build(sc, a)
         notes.append(f"Custom army: best use of what you brought is '{sc.name}'"
                      + (f" (1★ {sc.p1:.0%}, 2★ {sc.p2:.0%}, 3★ {sc.p3:.0%})." if sc.p1 else "."))
-    if mode == "suggested" and screen_layout is not layout:
-        # same army, tactic and side as scouted, but entry/funnel/spell spots worked out on the attack screen's grid
-        t = gamedata.tactic(sc.id)
-        if t:
-            entry, funnel, phases, drops, _ = tactics.plan_geometry(t, a_now, sc.spells, sc.entry_side)
-            sc = sc.model_copy(update={"entry_point": entry, "funnel": funnel, "phases": phases, "spell_drops": drops})
+    if mode == "suggested":
+        if screen_layout is not layout:
+            # same army, tactic and side as scouted, but entry/funnel/spell spots worked out on the attack screen's grid
+            t = gamedata.tactic(sc.id)
+            if t:
+                entry, funnel, phases, drops, _ = tactics.plan_geometry(t, a_now, sc.spells, sc.entry_side)
+                sc = sc.model_copy(update={"entry_point": entry, "funnel": funnel, "phases": phases, "spell_drops": drops})
+                sc = deploy.sync_brought(sc, brought)
         sc.deploy = deploy.build(sc, a_now)
     # keep every troop/hero/siege drop out of the red zone of the base as seen right now
     sc.deploy = deploy.make_safe(sc.deploy, screen_layout, a_now.core)
@@ -423,8 +437,11 @@ async def attack_start(req: AttackRequest):
     await bus.broadcast(AgentEvent(agent="Tactician", type="proposal",
                                    content=f"Attack #{attack_id} ({mode}): {sc.name} from {sc.entry_side}, "
                                            f"{len(steps)} deploy steps. " + " ".join(notes)))
+    units_overlay = deploy.format_army_for_overlay(
+        brought.get("troops"), brought.get("spells"), brought.get("heroes"), brought.get("siege")
+    )
     return {"attack_id": attack_id, "run_id": run_id, "mode": mode, "match": score, "brought": brought,
-            "notes": notes, "screen_mapped": screen_layout.calibration is not None,
+            "units": units_overlay, "notes": notes, "screen_mapped": screen_layout.calibration is not None,
             # x/y are tiles of the player's fitted corners: the overlay may re-map them itself after a re-fit
             "corner_grid": bool(req.corners) and screen_layout is not layout, **plan}
 

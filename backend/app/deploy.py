@@ -4,6 +4,7 @@ Works for every preloaded tactic and for any custom army (role-based)."""
 from __future__ import annotations
 
 import math
+import re
 
 from app import gamedata
 from app.analysis import landmark
@@ -41,15 +42,24 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
 
     def add(t, kind, unit, count, p: Point, note):
         if count > 0:
-            where = landmark(a, p) if kind != "spell" else ""
             if kind == "spell":
-                note = note.split(" on ", 1)[-1] if " on " in note else note
-                where = "on " + (note if note.startswith("the ") else landmark(a, p))
-                note = ""
+                if note.startswith("spare:"):
+                    where = "on the core (or where troops stall)"
+                    note = "spare"
+                else:
+                    target = note.split(" on ", 1)[-1].strip() if " on " in note else note.strip()
+                    if target.startswith(("right beside", "about ")):
+                        where = target
+                    elif target.startswith("the "):
+                        where = "on " + target
+                    else:
+                        lm = landmark(a, p)
+                        where = f"on {lm}" if lm == "the base edge" else lm
+                    note = ""
             else:
-                where = f"on the {edge}, {where}"
+                where = f"on the {edge}, {landmark(a, p)}"
             steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=p.x, y=p.y,
-                                    note=(f"{where}. {note}" if note else where).strip(". ") ))
+                                    note=(f"{where}. {note}" if note else where).strip(". ")))
 
     nearest_ad = min((th for th in a.key_threats if th.type == "AirDefense"),
                      key=lambda th: (th.x - entry.x) ** 2 + (th.y - entry.y) ** 2, default=None)
@@ -176,11 +186,15 @@ def make_safe(steps: list[DeployStep], layout: BaseLayout, core: Point) -> list[
 
 
 def with_screen(steps: list[DeployStep], layout: BaseLayout) -> list[dict]:
-    """Add screen positions (fractions 0-1 of the screenshot) using the scouting calibration."""
+    """Add screen positions (fractions 0-1 of the screenshot) and ClashKing asset metadata."""
     cal = layout.calibration
     out = []
     for s in steps:
         d = s.model_dump()
+        asset = unit_asset(s.unit, s.kind)
+        d["unit"] = asset["name"]
+        d["slug"] = asset["slug"]
+        d["image_url"] = asset["image_url"]
         if cal:
             px, py = cal.to_image(s.x, s.y)
             d["u"], d["v"] = round(min(max(px / cal.image_w, 0), 1), 4), round(min(max(py / cal.image_h, 0), 1), 4)
@@ -197,6 +211,28 @@ def housing_of(units: dict[str, int]) -> int:
     return sum(t.get(n, {}).get("housing", 0) * c for n, c in units.items())
 
 
+def sync_brought(sc: Scenario, brought: dict) -> Scenario:
+    """Align a matched scouted plan with the exact siege, spells, heroes and troops actually brought."""
+    updates: dict = {}
+    if brought.get("troops"):
+        updates["army"] = dict(brought["troops"])
+    if brought.get("spells"):
+        spells = dict(brought["spells"])
+        updates["spells"] = spells
+        used: dict[str, int] = {}
+        drops = []
+        for d in sc.spell_drops:
+            if used.get(d.spell, 0) < spells.get(d.spell, 0):
+                used[d.spell] = used.get(d.spell, 0) + 1
+                drops.append(d)
+        updates["spell_drops"] = drops
+    if "heroes" in brought and brought["heroes"]:
+        updates["heroes"] = list(brought["heroes"])
+    if "siege" in brought:
+        updates["siege"] = brought["siege"]
+    return sc.model_copy(update=updates) if updates else sc
+
+
 def match_scenario(brought: dict[str, int], scenarios: list[dict]) -> tuple[dict | None, float]:
     """Best saved plan for the troops actually brought: share of that plan's army housing you have."""
     best, score = None, 0.0
@@ -208,27 +244,206 @@ def match_scenario(brought: dict[str, int], scenarios: list[dict]) -> tuple[dict
     return best, round(score, 2)
 
 
-def classify(units: list[dict]) -> dict[str, dict]:
-    """Split a raw troop-bar reading into troops / spells / heroes / siege with canonical names."""
-    troops, spells, heroes, sieges = gamedata.troops(), gamedata.spells(), set(gamedata.heroes()), set(gamedata.sieges())
-    canon = {n.lower(): n for n in [*troops, *spells, *heroes, *sieges]}
-    canon.update({n.lower().replace(" spell", ""): n for n in spells})
+_UNIT_ALIASES = {
+    "heal": "Healing Spell",
+    "healspell": "Healing Spell",
+    "zap": "Lightning Spell",
+    "lightning": "Lightning Spell",
+    "quake": "Earthquake Spell",
+    "quakespell": "Earthquake Spell",
+    "invis": "Invisibility Spell",
+    "superwb": "Super Wall Breaker",
+    "swb": "Super Wall Breaker",
+    "wb": "Wall Breaker",
+    "babydrag": "Baby Dragon",
+    "bdrag": "Baby Dragon",
+    "edrag": "Electro Dragon",
+    "cocoloon": "Balloon",
+    "loon": "Balloon",
+    "sneakygob": "Sneaky Goblin",
+    "sgob": "Sneaky Goblin",
+    "hog": "Hog Rider",
+    "hogs": "Hog Rider",
+    "queen": "Archer Queen",
+    "aq": "Archer Queen",
+    "king": "Barbarian King",
+    "bk": "Barbarian King",
+    "warden": "Grand Warden",
+    "gw": "Grand Warden",
+    "rc": "Royal Champion",
+    "champ": "Royal Champion",
+    "mp": "Minion Prince",
+    "log": "Log Launcher",
+    "ll": "Log Launcher",
+    "sb": "Siege Barracks",
+}
+
+
+def _unit_canon_map() -> dict[str, str]:
+    troops, spells, heroes, sieges = gamedata.troops(), gamedata.spells(), gamedata.heroes(), gamedata.sieges()
+    canon: dict[str, str] = {}
+
+    def add(alias: str, target: str) -> None:
+        k = re.sub(r"[^a-z0-9]", "", alias.lower())
+        if k:
+            canon[k] = target
+
+    for n in [*troops, *spells, *heroes, *sieges]:
+        add(n, n)
+        add(n + "s", n)
+        if n.endswith("y"):
+            add(n[:-1] + "ies", n)
+        elif n.endswith(("ch", "sh", "s", "x")):
+            add(n + "es", n)
+    for s in spells:
+        add(s.replace(" Spell", ""), s)
+        add(s.replace(" Spell", "") + "s", s)
+    for k, target in _UNIT_ALIASES.items():
+        add(k, target)
+    return canon
+
+
+def normalize_unit_name(raw: str) -> str | None:
+    """Resolve noisy backend/vision strings ('hog_rider', 'Hog Riders (lvl 13)', 'freeze') to canonical name."""
+    if not raw:
+        return None
+    cleaned = re.sub(r"\((?:lvl|level|lv)\s*\d+\)", "", str(raw), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:lvl|level|lv)\.?\s*\d+\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[_\-]+", " ", cleaned).strip()
+    if not cleaned:
+        return None
+    canon = _unit_canon_map()
+    key = re.sub(r"[^a-z0-9]", "", cleaned.lower())
+    if key in canon:
+        return canon[key]
+    if key.endswith("s") and key[:-1] in canon:
+        return canon[key[:-1]]
+    return None
+
+
+def split_unit_text(raw: str, default_count: int = 1) -> list[tuple[str, int]]:
+    """Split noisy unit strings like '38x Hog Rider, 9x Wizard' or 'Rage / Heal' into [(canonical, count)]."""
+    if not raw:
+        return []
+    parts = [p.strip() for p in re.split(r"[,+/;|\n]+", str(raw)) if p.strip()]
+    out: list[tuple[str, int]] = []
+    for part in parts:
+        cnt = default_count if default_count > 0 else 1
+        text = part
+        m_lead = re.match(r"^(\d+)\s*[x×*]?\s+(.+)$", text, flags=re.IGNORECASE)
+        if m_lead:
+            cnt = max(1, int(m_lead.group(1)))
+            text = m_lead.group(2).strip()
+        else:
+            m_x = re.match(r"^[x×]\s*(\d+)\s+(.+)$", text, flags=re.IGNORECASE)
+            if m_x:
+                cnt = max(1, int(m_x.group(1)))
+                text = m_x.group(2).strip()
+            else:
+                m_trail = re.match(r"^(.+?)\s+[x×*]?(\d+)$", text, flags=re.IGNORECASE)
+                if m_trail and not re.search(r"\b(?:lvl|level|lv)$", m_trail.group(1), flags=re.IGNORECASE):
+                    cnt = max(1, int(m_trail.group(2)))
+                    text = m_trail.group(1).strip()
+        name = normalize_unit_name(text)
+        if name:
+            out.append((name, cnt))
+    return out
+
+
+def clashking_slug(name: str) -> str:
+    """ClashKing standardized asset slug rule."""
+    return (
+        name.lower()
+        .replace(" ", "_")
+        .replace(".", "")
+        .replace("?", "")
+        .replace("\\q", "")
+        .replace("’", "")
+        .replace("'", "")
+        .strip()
+    )
+
+
+def unit_kind(name: str) -> str:
+    canon = normalize_unit_name(name) or name
+    if canon in gamedata.spells():
+        return "spell"
+    if canon in set(gamedata.heroes()):
+        return "hero"
+    if canon in set(gamedata.sieges()):
+        return "siege"
+    return "troop"
+
+
+def unit_asset(name: str, kind: str | None = None) -> dict:
+    """Return canonical name, kind, ClashKing slug, and full image_url for a unit."""
+    canon = normalize_unit_name(name) or str(name).strip()
+    resolved_kind = kind or unit_kind(canon)
+    slug = clashking_slug(canon)
+    if resolved_kind == "spell":
+        if not slug.endswith("_spell"):
+            slug = f"{slug}_spell"
+        url = f"https://assets.clashk.ing/spells/{slug}.webp"
+    elif resolved_kind == "hero":
+        url = f"https://assets.clashk.ing/heroes/{slug}/icon.webp"
+    else:
+        url = f"https://assets.clashk.ing/troops/{slug}/icon.webp"
+    return {"name": canon, "kind": resolved_kind, "slug": slug, "image_url": url}
+
+
+def format_army_for_overlay(troops: dict[str, int] | None, spells: dict[str, int] | None,
+                            heroes: list[str] | None, siege: str | None) -> dict:
+    """Split and format army sections into clean frontend-ready unit cards with ClashKing URLs."""
+    def pack(items: dict[str, int] | None, kind: str) -> list[dict]:
+        rows = []
+        for raw_name, count in (items or {}).items():
+            if not count or count <= 0:
+                continue
+            info = unit_asset(raw_name, kind)
+            rows.append({**info, "count": int(count), "label": f"x{int(count)}"})
+        return rows
+
+    hero_rows = []
+    for h in heroes or []:
+        if h:
+            info = unit_asset(h, "hero")
+            hero_rows.append({**info, "count": 1, "label": "Hero"})
+
+    siege_rows = []
+    if siege:
+        info = unit_asset(siege, "siege")
+        siege_rows.append({**info, "count": 1, "label": "x1"})
+
+    return {
+        "troops": pack(troops, "troop"),
+        "spells": pack(spells, "spell"),
+        "heroes": hero_rows,
+        "siege": siege_rows,
+    }
+
+
+def classify(units: list) -> dict[str, dict]:
+    """Split raw/noisy troop-bar readings into troops / spells / heroes / siege with canonical names."""
+    spells, heroes, sieges = gamedata.spells(), set(gamedata.heroes()), set(gamedata.sieges())
     out = {"troops": {}, "spells": {}, "heroes": [], "siege": None}
     for u in units:
-        if not isinstance(u, dict):
-            continue
-        name = canon.get(str(u.get("name", "")).strip().lower())
-        cnt = u.get("count") if isinstance(u.get("count"), int) and u["count"] > 0 else 1
-        if not name:
-            continue
-        if name in heroes:
-            out["heroes"].append(name)
-        elif name in sieges:
-            out["siege"] = name
-        elif name in spells:
-            out["spells"][name] = out["spells"].get(name, 0) + cnt
+        if isinstance(u, str):
+            raw_name, raw_cnt = u, 1
+        elif isinstance(u, dict):
+            raw_name = str(u.get("name", ""))
+            raw_cnt = u.get("count") if isinstance(u.get("count"), int) and u["count"] > 0 else 1
         else:
-            out["troops"][name] = out["troops"].get(name, 0) + cnt
+            continue
+        for name, cnt in split_unit_text(raw_name, raw_cnt):
+            if name in heroes:
+                if name not in out["heroes"]:
+                    out["heroes"].append(name)
+            elif name in sieges:
+                out["siege"] = name
+            elif name in spells:
+                out["spells"][name] = out["spells"].get(name, 0) + cnt
+            else:
+                out["troops"][name] = out["troops"].get(name, 0) + cnt
     return out
 
 

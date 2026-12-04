@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
+  RotateCcw,
+  Scan,
+  X,
+} from 'lucide-react';
+import {
   hasNativeWebViewBridge,
-  minimizeNativeHud,
   requestOverlayCapture,
   stopNativeOverlay,
 } from '../bridge/overlay';
+import { getClashAssetUrl } from '../data/clashAssets';
 import { MOCK_SCENARIOS } from '../data/mockScenarios';
 import {
   loadHudSettings,
@@ -12,56 +18,55 @@ import {
   type HudSettings,
 } from '../state/hudStore';
 import type { HudSection, ScanState, TacticalScenario } from '../types/hud';
-import { BattlefieldRadar } from './BattlefieldRadar';
+import { StarPredictions } from './StarPredictions';
+import { UnitColumnSection } from './UnitIconGrid';
 
 interface TacticalHudProps {
   settings?: HudSettings;
   onUpdateSettings?: (next: HudSettings) => void;
-  onMinimizeLocal?: () => void;
   onCloseLocal?: () => void;
+  initialScanState?: ScanState;
+  initialSection?: HudSection;
+  controlledScenarioId?: string;
+  onScenarioChange?: (scenario: TacticalScenario) => void;
 }
 
-type AccordionKey = 'army' | 'timers' | 'war' | null;
-
 const ANALYZE_PHASES = [
-  'Hiding overlay briefly…',
-  'Capturing game frame…',
-  'Detecting defenses & TH…',
-  'Computing attack plan…',
+  'Hiding overlay…',
+  'Capturing frame…',
+  'Reading defenses…',
+  'Building plan…',
 ];
-
-const ROLE_BADGE: Record<string, string> = {
-  tank: 'border-sky-500/40 bg-sky-500/15 text-sky-200',
-  funnel: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200',
-  core: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
-  spell: 'border-violet-500/40 bg-violet-500/15 text-violet-200',
-  hero: 'border-rose-500/40 bg-rose-500/15 text-rose-200',
-  siege: 'border-orange-500/40 bg-orange-500/15 text-orange-200',
-};
 
 export function TacticalHud({
   settings: externalSettings,
   onUpdateSettings,
-  onMinimizeLocal,
   onCloseLocal,
+  initialScanState = 'idle',
+  initialSection = 'overview',
+  controlledScenarioId,
 }: TacticalHudProps) {
   const [internalSettings, setInternalSettings] = useState<HudSettings>(() =>
     loadHudSettings(),
   );
   const activeSettings = externalSettings ?? internalSettings;
 
+  const targetId = controlledScenarioId ?? activeSettings.selectedScenarioId;
   const initialIdx = Math.max(
     0,
-    MOCK_SCENARIOS.findIndex((s) => s.id === activeSettings.selectedScenarioId),
+    MOCK_SCENARIOS.findIndex((s) => s.id === targetId),
   );
   const [scenarioIdx, setScenarioIdx] = useState(initialIdx);
-  const [scanState, setScanState] = useState<ScanState>('idle');
+  const [scanState, setScanState] = useState<ScanState>(initialScanState);
   const [phaseIdx, setPhaseIdx] = useState(0);
-  const [section, setSection] = useState<HudSection>('overview');
-  const [openAccordion, setOpenAccordion] = useState<AccordionKey>('army');
-  const [expandedTargetId, setExpandedTargetId] = useState<string | null>(null);
+  const [section, setSection] = useState<HudSection>(initialSection);
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
-  const [captureSource, setCaptureSource] = useState<string>('Mock Frame');
+
+  useEffect(() => {
+    if (!controlledScenarioId) return;
+    const idx = MOCK_SCENARIOS.findIndex((s) => s.id === controlledScenarioId);
+    if (idx >= 0) setScenarioIdx(idx);
+  }, [controlledScenarioId]);
 
   const scenario: TacticalScenario = MOCK_SCENARIOS[scenarioIdx] ?? MOCK_SCENARIOS[0];
   const isNative = hasNativeWebViewBridge();
@@ -78,26 +83,17 @@ export function TacticalHud({
     if (scanState === 'analyzing') return;
     setScanState('analyzing');
     setPhaseIdx(0);
-
-    const frame = await requestOverlayCapture();
-    setCaptureSource(
-      frame.source === 'android-mediaprojection'
-        ? `Live Frame (${frame.width}×${frame.height})`
-        : `Simulated (${frame.width}×${frame.height})`,
-    );
-
+    await requestOverlayCapture();
     window.setTimeout(() => {
       setCheckedSteps({});
-      setExpandedTargetId(scenario.targetPriorities[0]?.id ?? null);
       setScanState('ready');
-    }, 1050);
+    }, 850);
   };
 
   const handleSwitchScenario = (idx: number) => {
     const nextScenario = MOCK_SCENARIOS[idx];
     setScenarioIdx(idx);
     setCheckedSteps({});
-    setExpandedTargetId(nextScenario.targetPriorities[0]?.id ?? null);
     const updated: HudSettings = {
       ...activeSettings,
       selectedScenarioId: nextScenario.id,
@@ -110,12 +106,6 @@ export function TacticalHud({
     }
   };
 
-  const handleMinimize = () => {
-    if (!minimizeNativeHud()) {
-      onMinimizeLocal?.();
-    }
-  };
-
   const handleClose = async () => {
     await stopNativeOverlay();
     onCloseLocal?.();
@@ -125,458 +115,286 @@ export function TacticalHud({
     setCheckedSteps((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const toggleAccordion = (key: Exclude<AccordionKey, null>) => {
-    setOpenAccordion((prev) => (prev === key ? null : key));
-  };
-
-  const statusText =
-    scanState === 'analyzing'
-      ? 'Scanning'
-      : isNative
-        ? 'Overlay Live'
-        : scanState === 'ready'
-          ? 'Ready'
-          : 'Standby';
-
-  const statusDotClass =
-    scanState === 'analyzing'
-      ? 'bg-amber-400 animate-pulse'
-      : scanState === 'ready'
-        ? 'bg-emerald-400'
-        : 'bg-cyan-400';
-
   return (
-    <div className="flex max-h-[82vh] w-full max-w-[380px] flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-slate-950/90 text-slate-100 shadow-2xl shadow-black/80 backdrop-blur-md">
-      {/* Top Bar */}
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-900/75 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-md border border-amber-400/50 bg-amber-500/20 text-[11px] font-black tracking-tight text-amber-300">
-            AI
-          </div>
-          <div className="leading-tight">
-            <div className="text-xs font-bold tracking-wide text-amber-100">
-              CoC AI
-            </div>
-            <div className="text-[10px] text-slate-400">Tactical HUD</div>
-          </div>
+    <div className="flex max-h-[calc(100dvh-5.5rem)] w-full max-w-[360px] flex-col overflow-hidden rounded-xl border border-white/15 bg-black/75 text-zinc-100 shadow-2xl backdrop-blur-md sm:max-h-[84vh]">
+      {/* Minimal Header */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2.5 py-2 sm:px-3">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] sm:gap-2 sm:text-xs">
+          <span className="shrink-0 font-semibold text-white">War Room</span>
+          {scenario.playerTag && (
+            <span className="truncate font-mono text-[10px] text-zinc-400 sm:text-[10.5px]">
+              {scenario.playerTag}
+            </span>
+          )}
+          <span className="shrink-0 text-[10px] text-zinc-500 sm:text-[10.5px]">· TH{scenario.townHallEstimate}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/75 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-            <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-            {statusText}
-          </span>
-          <button
-            type="button"
-            onClick={handleMinimize}
-            aria-label="Minimize HUD"
-            title="Minimize to bubble"
-            className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/70 text-xs font-bold text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
-          >
-            –
-          </button>
+        <div className="flex items-center gap-1">
+          {!isNative && scanState === 'ready' && (
+            <button
+              type="button"
+              onClick={handleCaptureAndAnalyze}
+              title="Re-scout"
+              className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleClose}
             aria-label="Close HUD"
-            title="Close overlay"
-            className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/70 text-xs font-bold text-slate-300 transition hover:border-rose-400/60 hover:text-rose-300"
+            title="Close"
+            className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition hover:bg-white/10 hover:text-white"
           >
-            ×
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
 
-      {/* Action + Scenario Strip */}
-      <div className="shrink-0 space-y-2 border-b border-slate-800/80 bg-slate-950/60 px-3 py-2.5">
-        <div className="flex items-center gap-2">
+      {/* Only show scan button while idle (hidden once plan output is displayed) */}
+      {scanState === 'idle' && (
+        <div className="shrink-0 space-y-2 border-b border-white/10 px-3 py-2.5">
           <button
             type="button"
             onClick={handleCaptureAndAnalyze}
-            disabled={scanState === 'analyzing'}
-            className="flex-1 rounded-xl border border-amber-400/60 bg-amber-500 px-3 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-md shadow-amber-500/20 transition hover:bg-amber-400 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-black transition hover:bg-zinc-200"
           >
-            {scanState === 'analyzing' ? 'Analyzing Battlefield…' : 'Capture & Analyze'}
+            <Scan className="h-3.5 w-3.5" />
+            Scout This Base
           </button>
-
-          {scanState === 'ready' && (
-            <button
-              type="button"
-              onClick={() => setScanState('idle')}
-              className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-2 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
-            >
-              Reset
-            </button>
+          {!controlledScenarioId && (
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {MOCK_SCENARIOS.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSwitchScenario(idx)}
+                  className={`shrink-0 rounded px-2 py-0.5 text-[10px] transition ${
+                    idx === scenarioIdx
+                      ? 'bg-white/15 font-medium text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           )}
         </div>
+      )}
 
-        {/* Scenario presets for quick offline/BlueStacks demoing */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-          {MOCK_SCENARIOS.map((item, idx) => {
-            const active = idx === scenarioIdx;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSwitchScenario(idx)}
-                className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-medium transition ${
-                  active
-                    ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200'
-                    : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Main Scrollable Content */}
+      {/* Main Content */}
       <div className="hud-scroll flex-1 overflow-y-auto px-3 py-2.5">
         {scanState === 'idle' && (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/80 bg-slate-900/40 px-4 py-7 text-center">
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/10 text-xs font-bold text-amber-300">
-              SCAN
-            </div>
-            <p className="text-xs font-semibold text-slate-200">
-              Ready to observe {scenario.label}
-            </p>
-            <p className="mt-1 max-w-[250px] text-[11px] leading-relaxed text-slate-400">
-              Tap <span className="font-semibold text-amber-300">Capture & Analyze</span> to run local tactical recognition and map attack priorities.
-            </p>
+          <div className="py-6 text-center text-xs text-zinc-400">
+            Zoom out on the base and tap <span className="font-medium text-white">Scout This Base</span>.
           </div>
         )}
 
         {scanState === 'analyzing' && (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-amber-500/30 bg-slate-900/60 px-4 py-7 text-center">
-            <div className="relative mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-amber-400/40 bg-slate-950">
-              <div className="animate-radar absolute inset-1 rounded-full border-t-2 border-amber-400" />
-              <span className="text-[10px] font-bold text-amber-300">AI</span>
-            </div>
-            <p className="text-xs font-semibold text-amber-200">
-              {ANALYZE_PHASES[phaseIdx]}
-            </p>
-            <p className="mt-1 text-[10px] text-slate-400">
-              Local vision pipeline · {scenario.gameStatus}
-            </p>
+          <div className="py-8 text-center">
+            <div className="mx-auto mb-2 h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-white" />
+            <p className="text-xs font-medium text-zinc-200">{ANALYZE_PHASES[phaseIdx]}</p>
           </div>
         )}
 
         {scanState === 'ready' && (
-          <div className="space-y-2.5">
-            {/* Section Switcher */}
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+          <div className="space-y-3">
+            {/* Clean Underline / Neutral Tab Switcher */}
+            <div className="grid grid-cols-2 rounded-lg border border-white/10 bg-black/50 p-0.5">
               <button
                 type="button"
                 onClick={() => setSection('overview')}
-                className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                className={`rounded-md py-1 text-[11px] font-medium transition ${
                   section === 'overview'
-                    ? 'bg-amber-500/20 text-amber-200 shadow-inner'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-white/15 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Overview
+                Army &amp; Stars
               </button>
               <button
                 type="button"
                 onClick={() => setSection('strategy')}
-                className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                className={`rounded-md py-1 text-[11px] font-medium transition ${
                   section === 'strategy'
-                    ? 'bg-cyan-500/20 text-cyan-200 shadow-inner'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-white/15 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Strategy ({scenario.targetPriorities.length})
+                Plan ({scenario.attackSteps.length})
               </button>
             </div>
 
             {section === 'overview' ? (
-              <div className="space-y-2">
-                {/* Status + TH Estimate Card */}
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
-                        {scenario.gameStatus}
-                      </div>
-                      <div className="text-xs font-bold text-slate-100">
-                        {scenario.baseArchetype}
-                      </div>
+              <div className="space-y-3">
+                {/* Plan Title + Entry + Yellow Lucide Stars */}
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="text-sm font-semibold text-white">
+                      {scenario.recommendedStrategy}
                     </div>
-                    <div className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-right">
-                      <div className="text-xs font-black text-amber-300">
-                        TH {scenario.townHallEstimate}
-                      </div>
-                      <div className="text-[9px] text-amber-200/80">
-                        {scenario.thConfidence} match
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 text-[10px] text-slate-400">
-                    {captureSource}
-                  </div>
-                </div>
-
-                {/* Resource Strip */}
-                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-800 bg-slate-900/75 p-2 text-center">
-                  <div>
-                    <div className="text-[9px] uppercase text-amber-300/80">Gold</div>
-                    <div className="text-xs font-bold text-amber-200">{scenario.resources.gold}</div>
-                  </div>
-                  <div className="border-x border-slate-800">
-                    <div className="text-[9px] uppercase text-fuchsia-300/80">Elixir</div>
-                    <div className="text-xs font-bold text-fuchsia-200">{scenario.resources.elixir}</div>
-                  </div>
-                  <div>
-                    <div className="text-[9px] uppercase text-violet-300/80">Dark E.</div>
-                    <div className="text-xs font-bold text-violet-200">{scenario.resources.darkElixir}</div>
-                  </div>
-                </div>
-
-                {/* Available Troops */}
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5">
-                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Available Troops
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {scenario.availableTroops.map((troop) => (
-                      <span
-                        key={troop}
-                        className="rounded-md border border-slate-700/80 bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-medium text-slate-200"
-                      >
-                        {troop}
+                    {scenario.entrySide && (
+                      <span className="shrink-0 text-[10.5px] text-zinc-400">
+                        enter {scenario.entrySide}
                       </span>
+                    )}
+                  </div>
+
+                  <StarPredictions chances={scenario.starChances} />
+                </div>
+
+                {/* Compact Image-Full + xN Unit Horizontal Rows */}
+                {activeSettings.showArmy && (
+                  <div className="space-y-2 border-t border-white/10 pt-2">
+                    <UnitColumnSection
+                      title="Troops"
+                      units={scenario.recommendedUnits.troops}
+                    />
+                    <UnitColumnSection
+                      title="Spells"
+                      units={scenario.recommendedUnits.spells}
+                    />
+                    <UnitColumnSection
+                      title="Heroes & Siege"
+                      units={[
+                        ...scenario.recommendedUnits.heroes,
+                        ...scenario.recommendedUnits.siege,
+                      ]}
+                    />
+                  </div>
+                )}
+
+                {/* Full Timed Steps */}
+                <div className="space-y-1 border-t border-white/10 pt-2.5">
+                  <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                    <span>Opening Steps</span>
+                    <button
+                      type="button"
+                      onClick={() => setSection('strategy')}
+                      className="text-[10px] normal-case text-zinc-300 hover:text-white"
+                    >
+                      Full plan →
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {scenario.attackSteps.slice(0, 4).map((step) => (
+                      <div
+                        key={step.id}
+                        className="flex items-start gap-2 rounded-md bg-black/45 px-2 py-1 text-[10.5px] leading-snug"
+                      >
+                        <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                          {step.phase}
+                        </span>
+                        <span className="text-zinc-200">
+                          {step.unit && (
+                            <span className="font-medium text-white">
+                              {step.count && step.count > 1 ? `${step.count}× ` : ''}
+                              {step.unit} ·{' '}
+                            </span>
+                          )}
+                          {step.instruction}
+                        </span>
+                      </div>
                     ))}
                   </div>
                 </div>
 
-                {/* Compact Accordion: Army Composition */}
-                {activeSettings.showArmy && (
-                  <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70">
-                    <button
-                      type="button"
-                      onClick={() => toggleAccordion('army')}
-                      className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px] font-semibold text-slate-200"
-                    >
-                      <span>Army Composition</span>
-                      <span className="text-[10px] text-slate-400">
-                        {openAccordion === 'army'
-                          ? 'Hide'
-                          : `${scenario.armyComposition.length} slots`}
-                      </span>
-                    </button>
-                    {openAccordion === 'army' && (
-                      <div className="flex flex-wrap gap-1 border-t border-slate-800/80 px-2.5 py-2">
-                        {scenario.armyComposition.map((u) => (
-                          <span
-                            key={u.name}
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-                              ROLE_BADGE[u.role] ??
-                              'border-slate-700 bg-slate-800 text-slate-200'
-                            }`}
-                          >
-                            {u.count} {u.name}
-                          </span>
-                        ))}
+                {/* Bottom Dynamic Model Predictions & Intel */}
+                <div className="space-y-1 border-t border-white/10 pt-2.5">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                    Model Predictions &amp; Intel
+                  </div>
+                  <div className="space-y-1 rounded-md border border-white/10 bg-black/45 p-2 text-[10px] leading-snug text-zinc-300">
+                    {scenario.summary && <div>{scenario.summary}</div>}
+                    {scenario.clanWar?.status && (
+                      <div>
+                        War: {scenario.clanWar.status} · {scenario.clanWar.matchup} · {scenario.clanWar.ccStatus}
                       </div>
                     )}
-                  </div>
-                )}
-
-                {/* Compact Accordion: Builders & Lab Timers */}
-                {activeSettings.showTimers && (
-                  <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70">
-                    <button
-                      type="button"
-                      onClick={() => toggleAccordion('timers')}
-                      className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px] font-semibold text-slate-200"
-                    >
-                      <span>Builders & Lab</span>
-                      <span className="text-[10px] text-emerald-300">
-                        {scenario.timers.buildersBusy}
-                      </span>
-                    </button>
-                    {openAccordion === 'timers' && (
-                      <div className="space-y-1 border-t border-slate-800/80 px-2.5 py-2 text-[11px]">
-                        <div className="flex justify-between text-cyan-300">
-                          <span>Laboratory</span>
-                          <span className="font-mono text-[10px]">
-                            {scenario.timers.labTimer}
-                          </span>
-                        </div>
-                        {scenario.timers.items.map((item) => (
-                          <div key={item.id} className="flex justify-between text-slate-300">
-                            <span className="truncate">
-                              {item.name}{' '}
-                              <span className="text-slate-500">· {item.detail}</span>
-                            </span>
-                            <span
-                              className={`shrink-0 font-mono text-[10px] ${
-                                item.active ? 'text-slate-300' : 'font-bold text-amber-300'
-                              }`}
-                            >
-                              {item.remaining}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                    {scenario.deploymentNotes.map((note) => (
+                      <div key={note}>• {note}</div>
+                    ))}
+                    {scenario.resources?.managementTip && (
+                      <div className="text-zinc-400">Tip: {scenario.resources.managementTip}</div>
                     )}
                   </div>
-                )}
-
-                {/* Compact Accordion: Clan War & Resource Management */}
-                {activeSettings.showWarAndResources && (
-                  <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70">
-                    <button
-                      type="button"
-                      onClick={() => toggleAccordion('war')}
-                      className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px] font-semibold text-slate-200"
-                    >
-                      <span>Clan War & Resources</span>
-                      <span className="text-[10px] text-amber-300">
-                        {scenario.clanWar.timeLeft}
-                      </span>
-                    </button>
-                    {openAccordion === 'war' && (
-                      <div className="space-y-1 border-t border-slate-800/80 px-2.5 py-2 text-[11px] text-slate-300">
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">War Status</span>
-                          <span className="font-medium text-slate-100">
-                            {scenario.clanWar.status}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Matchup</span>
-                          <span>{scenario.clanWar.matchup}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">CC Intel</span>
-                          <span className="text-rose-300">{scenario.clanWar.ccStatus}</span>
-                        </div>
-                        <p className="mt-1 rounded-md bg-slate-950/70 px-2 py-1 text-[10px] text-emerald-300">
-                          Tip: {scenario.resources.managementTip}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
+                </div>
               </div>
             ) : (
-              <div className="space-y-2">
-                {/* Recommended Strategy Headline */}
-                <div className="rounded-xl border border-cyan-500/35 bg-slate-900/80 p-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-                      Recommended Strategy
-                    </span>
-                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      {scenario.winEstimate}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-xs font-bold text-white">
+              <div className="space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-xs font-semibold text-white">
                     {scenario.recommendedStrategy}
                   </div>
-                  <p className="mt-1 text-[11px] leading-snug text-slate-300">
-                    {scenario.summary}
-                  </p>
+                  <span className="text-[10px] text-zinc-400">
+                    {scenario.entrySide ?? 'best side'}
+                  </span>
                 </div>
 
-                {/* Miniature Battlefield Radar */}
-                <BattlefieldRadar
-                  buildings={scenario.detectedBuildings}
-                  targets={scenario.targetPriorities}
-                />
+                <StarPredictions chances={scenario.starChances} />
 
-                {/* Expandable Target Priorities */}
-                <div className="space-y-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Target Priorities
-                  </div>
-                  {scenario.targetPriorities.map((target) => {
-                    const isOpen = expandedTargetId === target.id;
+                <div className="space-y-1 border-t border-white/10 pt-2">
+                  {scenario.attackSteps.map((step) => {
+                    const done = Boolean(checkedSteps[step.id]);
                     return (
-                      <div
-                        key={target.id}
-                        className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75"
+                      <button
+                        key={step.id}
+                        type="button"
+                        onClick={() => toggleStep(step.id)}
+                        className={`flex w-full items-center gap-2 rounded-md border border-white/10 px-2 py-1.5 text-left text-[10.5px] transition ${
+                          done
+                            ? 'bg-black/30 text-zinc-500 line-through'
+                            : 'bg-black/50 text-zinc-200 hover:bg-white/5'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedTargetId(isOpen ? null : target.id)
-                          }
-                          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left"
+                        <span
+                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                            done
+                              ? 'border-zinc-500 bg-zinc-700 text-white'
+                              : 'border-white/20'
+                          }`}
                         >
-                          <div className="flex items-center gap-2 truncate">
-                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-cyan-500/90 text-[10px] font-bold text-slate-950">
-                              {target.order}
-                            </span>
-                            <span className="truncate text-[11px] font-semibold text-slate-100">
-                              {target.title}
-                            </span>
-                          </div>
-                          <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                            {target.x_pct}%,{target.y_pct}%
-                          </span>
-                        </button>
-                        {isOpen && (
-                          <div className="space-y-1 border-t border-slate-800/80 bg-slate-950/60 px-2.5 py-2 text-[11px]">
-                            <div className="font-medium text-amber-200">
-                              Deploy: {target.deployment}
-                            </div>
-                            <div className="text-slate-300">{target.reason}</div>
-                          </div>
+                          {done && <Check className="h-2.5 w-2.5" />}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                          {step.phase}
+                        </span>
+                        {step.unit && step.kind && (
+                          <img
+                            src={getClashAssetUrl(step.unit, step.kind)}
+                            alt={step.unit}
+                            className="h-5 w-5 shrink-0 rounded bg-black/50 object-contain"
+                          />
                         )}
-                      </div>
+                        <span className="min-w-0 flex-1 leading-snug">
+                          {step.unit && (
+                            <span className="font-medium text-white">
+                              {step.count && step.count > 1 ? `${step.count}× ` : ''}
+                              {step.unit} ·{' '}
+                            </span>
+                          )}
+                          <span className="text-zinc-300">{step.instruction}</span>
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
-
-                {/* Troop Deployment Suggestions */}
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Deployment Cues
-                  </div>
-                  <ul className="space-y-1 text-[11px] text-slate-300">
-                    {scenario.deploymentNotes.map((note) => (
-                      <li key={note} className="flex items-start gap-1.5">
-                        <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-amber-400" />
-                        <span>{note}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Step-by-Step Attack Plan */}
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Step-by-Step Plan (tap to check)
-                  </div>
-                  <div className="space-y-1.5">
-                    {scenario.attackSteps.map((step) => {
-                      const done = Boolean(checkedSteps[step.id]);
-                      return (
-                        <button
-                          key={step.id}
-                          type="button"
-                          onClick={() => toggleStep(step.id)}
-                          className={`flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
-                            done
-                              ? 'border-emerald-500/30 bg-emerald-500/10 text-slate-400 line-through'
-                              : 'border-slate-800 bg-slate-950/60 text-slate-200 hover:border-slate-700'
-                          }`}
-                        >
-                          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
-                            {step.phase}
-                          </span>
-                          <span className="flex-1 leading-snug">{step.instruction}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
             )}
+
+            <div className="pt-0.5 text-center text-[9px] text-zinc-500">
+              Icons via{' '}
+              <a
+                href="https://assets.clashk.ing"
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-zinc-300"
+              >
+                ClashKing Assets
+              </a>
+            </div>
           </div>
         )}
       </div>
