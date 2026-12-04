@@ -22,6 +22,7 @@ import httpx
 API = "http://localhost:8000"
 DASHBOARD = "http://localhost:3000"
 SETTINGS = Path(__file__).resolve().parents[1] / "data" / "overlay_settings.json"
+NO_VILLAGE = "(read from screen)"
 BG, FG, MUTED, ACCENT, OK, BAD = "#111827", "#f3f4f6", "#9ca3af", "#f59e0b", "#22c55e", "#ef4444"
 
 
@@ -61,7 +62,7 @@ class Overlay:
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.94)
         sw = self.root.winfo_screenwidth()
-        self.root.geometry(f"430x760+{sw - 450}+40")
+        self.root.geometry(f"430x800+{sw - 450}+40")
         self.q: queue.Queue = queue.Queue()
         self.busy = False
         self.settings = self._load_settings()
@@ -78,7 +79,7 @@ class Overlay:
                     "source": "auto", "voice": True}
 
     def _save_settings(self) -> None:
-        self.settings.update(army=self.army.get(), tag=self.tag.get().strip(), enemy_tag=self.enemy.get().strip(),
+        self.settings.update(village=self.village.get(), army=self.army.get(), tag=self.tag.get().strip(), enemy_tag=self.enemy.get().strip(),
                              rules=self.rules.get().strip(), source=self.source.get(), voice=bool(self.voice.get()))
         SETTINGS.parent.mkdir(parents=True, exist_ok=True)
         SETTINGS.write_text(json.dumps(self.settings, indent=1), encoding="utf-8")
@@ -110,6 +111,15 @@ class Overlay:
         self._label("Rules (comma separated), e.g. no air attacks, avoid lalo:").grid(row=8, column=0, **pad)
         self.rules = tk.Entry(self.root, bg="#1f2937", fg=FG, insertbackground=FG, relief="flat")
         self.rules.grid(row=9, column=0, **pad)
+
+        vrow = tk.Frame(self.root, bg=BG)
+        vrow.grid(row=16, column=0, pady=(0, 10), **pad)
+        tk.Label(vrow, text="My village:", bg=BG, fg=MUTED).pack(side="left")
+        self.village = ttk.Combobox(vrow, state="readonly", width=22, values=[NO_VILLAGE])
+        self.village.pack(side="left", padx=4)
+        self.def_btn = tk.Button(vrow, text="🛡 DEFENSE PLAN", command=self.defense, bg="#1d4ed8", fg=FG,
+                                 relief="flat", font=("Segoe UI", 10, "bold"))
+        self.def_btn.pack(side="left", padx=4)
 
         row = tk.Frame(self.root, bg=BG)
         row.grid(row=10, column=0, pady=(6, 0), **pad)
@@ -188,6 +198,9 @@ class Overlay:
             fg=OK if st["gemini"] and emu != "not found" else ACCENT)
         values = [f"profile: {p}" for p in inp["profiles"]] + [f"army: {a}" for a in inp["armies"]]
         self.army.config(values=values)
+        vals = [NO_VILLAGE] + inp.get("villages", [])
+        self.village.config(values=vals)
+        self.village.set(self.settings.get("village") if self.settings.get("village") in vals else vals[0])
         want = self.settings.get("army")
         self.army.set(want if want in values else (values[0] if values else ""))
 
@@ -253,6 +266,66 @@ class Overlay:
                 after = r["next"]
                 for e in r["events"]:
                     self.q.put(("log", f"[{e['agent']}] {e['content'][:160]}"))
+
+    # ---------- defense plan (your own village) ----------
+    def defense(self) -> None:
+        """Open YOUR village in the game, zoom fully out, press DEFENSE PLAN: storages, builders, upgrade
+        queue with war timing, and where every building should go (as text; the Android overlay draws it)."""
+        if self.busy:
+            return
+        self._save_settings()
+        self.busy = True
+        self.def_btn.config(state="disabled", text="⏳ PLANNING…")
+        self.banner.config(text="")
+        self.write("Capturing your village…", clear=True)
+        body: dict = {"rules": [r.strip() for r in self.rules.get().split(",") if r.strip()]}
+        if self.tag.get().strip():
+            body["player_tag"] = self.tag.get().strip()
+        if self.village.get() and self.village.get() != NO_VILLAGE:
+            body["village_file"] = self.village.get()
+        source = self.source.get() or "auto"
+        self.root.withdraw()
+        self.root.after(250, lambda: self._bg(lambda: self._capture_then_defense(body, source)))
+
+    def _capture_then_defense(self, body: dict, source: str) -> None:
+        try:
+            with httpx.Client(timeout=30) as c:
+                r = c.post(f"{API}/capture", params={"source": source})
+            self.q.put(("show", None))
+            if r.status_code != 200:
+                raise RuntimeError(r.json().get("detail", r.text))
+            done = threading.Event()
+            threading.Thread(target=self._follow_events, args=(done,), daemon=True).start()
+            try:
+                with httpx.Client(timeout=300) as c:
+                    r = c.post(f"{API}/village/scout", json={**body, "image_file": r.json()["name"]})
+            finally:
+                done.set()
+            if r.status_code != 200:
+                raise RuntimeError(r.json().get("detail", r.text))
+            self.q.put(("defense", r.json()))
+        except Exception as exc:  # noqa: BLE001
+            self.q.put(("show", None))
+            self.q.put(("defense_fail", str(exc)))
+
+    def _on_defense(self, r: dict) -> None:
+        self.busy = False
+        self.def_btn.config(state="normal", text="🛡 DEFENSE PLAN")
+        self.banner.config(text="✔ Defense plan ready", fg=OK)
+        self.write("", clear=True)
+        for ln in r.get("lines", []):
+            self.write(ln)
+        self.out.see("1.0")
+        beep(True)
+        if self.voice.get():
+            speak(r.get("summary", "Defense plan ready"))
+
+    def _on_defense_fail(self, msg: str) -> None:
+        self.busy = False
+        self.def_btn.config(state="normal", text="🛡 DEFENSE PLAN")
+        self.banner.config(text="Defense plan failed", fg=BAD)
+        self.write("ERROR: " + msg)
+        beep(False)
 
     def _on_show(self, _):
         self.root.deiconify()

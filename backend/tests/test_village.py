@@ -1,0 +1,258 @@
+"""Defense section (village mode): placement coverage, resources, builders, adaptive upgrade queue, war timing."""
+import math
+from datetime import datetime, timezone
+
+from app import village as vg
+from app.agents.base import Ctx
+from app.graph import run_village
+from app.schemas import Village, WarSchedule
+from conftest import FakeLLM, load_json
+
+NOW = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+
+
+def sample(n=1) -> Village:
+    return vg.load(load_json(f"inputs/villages/village_0{n}.json"))
+
+
+def run(v, llm=None, rules=()):
+    events = []
+    final = run_village({"village": v, "now": NOW, "rules": list(rules)}, Ctx(emit=events.append, llm=llm))
+    return final, events
+
+
+def test_placement_covers_every_tile_air_and_ground():
+    for th in (10, 13, 16):
+        placed, cov = vg.place(Village(town_hall=th))
+        assert cov.air_pct == 100 and cov.ground_pct == 100, th
+        # defenses spread out: outer buildings are protected too (no free % for a 1-star)
+        assert cov.buildings_protected_pct >= 95, (th, cov.weak_buildings)
+        walls = [p for p in placed if p.type == "Wall"]
+        assert 0 < len(walls) <= vg._floor_lookup(vg.data()["walls"], th)
+        outer_defs = [p for p in placed if p.category == "defense" and math.hypot(p.x - 22, p.y - 22) > 12]
+        assert len(outer_defs) >= 5, th
+        assert any(p.type == "TownHall" and p.x == 22 and p.y == 22 for p in placed)
+        # no two buildings overlap
+        used = set()
+        for p in placed:
+            tl = (int(p.x - p.footprint / 2), int(p.y - p.footprint / 2))
+            tiles = {(tl[0] + i, tl[1] + j) for i in range(p.footprint) for j in range(p.footprint)}
+            assert not used & tiles, p.type
+            used |= tiles
+
+
+def test_resource_status_flags_full_storage():
+    res = {r.resource: r for r in vg.resource_status(sample(2))}
+    assert res["elixir"].status == "full" or res["elixir"].status == "near_full"
+    assert res["gold"].status == "ok"
+
+
+def test_builders_counted_free_and_busy():
+    v = sample(1).model_copy(update={"builders": [{"id": 1, "busy_until": "2026-12-06T00:00:00Z", "task": "Cannon"},
+                                                  {"id": 2}]})
+    b = vg.builder_status(v, NOW)
+    assert [x.busy for x in b] == [True, False]
+
+
+def test_priority_adapts_to_the_village():
+    f1, _ = run(sample(1))   # defense behind
+    f2, _ = run(sample(2))   # army behind + "offense first" rule + elixir full
+    assert max(("defense", "army"), key=lambda c: f1["weights"][c]) == "defense"
+    assert max(("defense", "army"), key=lambda c: f2["weights"][c]) == "army"
+    assert f1["plan"].sequence[0].category == "defense"
+    assert f2["plan"].sequence[0].category == "army" and f2["plan"].sequence[0].resource == "elixir"
+    for s in f1["plan"].sequence:
+        assert s.reasons and s.builder in {b.id for b in f1["plan"].builders}
+
+
+def test_war_timing_and_hero_rule():
+    v = sample(1).model_copy(update={
+        "heroes": [{"name": "Archer Queen", "level": 80, "maxLevel": 100}],
+        "war": WarSchedule(type="CWL", battle_start="2026-12-06T08:00:00Z")})
+    final, events = run(v, rules=["no hero upgrades during CWL"])
+    plan = final["plan"]
+    assert all(s.category != "hero" or s.war_impact != "hero_unavailable" for s in plan.sequence)
+    battle = vg.parse_time(plan.war.battle_start)
+    for s in plan.sequence:
+        if s.war_impact == "ready_for_war":
+            assert vg.parse_time(s.end) <= battle
+        if s.war_impact == "old_level_in_war":
+            assert vg.parse_time(s.end) > battle
+
+
+def test_no_war_reports_home_effects():
+    v = sample(1).model_copy(update={"war": WarSchedule()})
+    final, _ = run(v)
+    kinds = {s.war_impact for s in final["plan"].sequence}
+    assert "ready_for_war" not in kinds and "home_defense_offline" in kinds
+
+
+def test_rule_excludes_building():
+    final, _ = run(sample(1), rules=["no scattershot upgrades"])
+    assert all(s.building != "Scattershot" for s in final["plan"].sequence)
+
+
+def test_llm_reorder_is_validated():
+    base, _ = run(sample(1))
+    ids = [s.id for s in base["plan"].sequence]
+    llm = FakeLLM({"upgrade planner": [{"order": ["Made Up#9", ids[2], ids[0]], "notes": {ids[2]: "x" * 500}}]})
+    final, _ = run(sample(1), llm=llm)
+    seq = final["plan"].sequence
+    assert [s.id for s in seq][:2] == [ids[2], ids[0]] and "Made Up#9" not in [s.id for s in seq]
+    assert max(len(r) for r in seq[0].reasons) <= 170
+
+
+def test_village_plan_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, "get_llm", lambda: None)
+    c = TestClient(main.app)
+    assert "village_01.json" in c.get("/inputs").json()["villages"]
+    r = c.post("/village/plan", json={"village_file": "village_01.json", "now": "2026-12-05T12:00:00Z"})
+    assert r.status_code == 200, r.text
+    plan = r.json()["plan"]
+    assert plan["coverage"]["air_pct"] == 100 and plan["sequence"] and plan["placement"]
+    assert {x["resource"] for x in plan["resources"]} == {"gold", "elixir", "dark_elixir"}
+    assert c.post("/village/plan", json={}).status_code == 400
+
+
+def test_read_village_hud_drops_bad_values():
+    from app import vision
+    from PIL import Image
+    import io
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36)).save(buf, "PNG")
+    llm = FakeLLM({"vision": [{"gold": 1200000, "elixir": "lots", "dark_elixir": -5, "builders_free": 9,
+                               "builders_total": 5, "town_hall_level": 16}]})
+    hud = vision.read_village_hud(buf.getvalue(), llm)
+    assert hud == {"gold": 1200000, "builders_total": 5, "town_hall_level": 16}
+
+
+def test_apply_hud_sets_resources_and_builders():
+    v, notes = vg.apply_hud(sample(1), {"gold": 100, "builders_free": 1, "builders_total": 4}, NOW)
+    assert v.resources["gold"] == 100 and len(v.builders) == 4
+    st = vg.builder_status(v, NOW)
+    assert sum(not b.busy for b in st) == 1 and notes
+
+
+def test_screen_markers_inside_screen():
+    placed, _ = vg.place(Village(town_hall=16))
+    cal = vg.default_calibration(1280, 720)
+    m = vg.screen_markers(placed, cal)
+    th = next(x for x in m if x["type"] == "TownHall")
+    assert abs(th["u"] - 0.5) < 0.01 and abs(th["v"] - 0.5) < 0.01
+    assert all(0 <= x["u"] <= 1 and 0 <= x["v"] <= 1 and len(x["poly"]) == 4 for x in m)
+
+
+def test_village_scout_endpoint_for_overlay(monkeypatch, tmp_path):
+    import shutil
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app import config, main
+    shutil.copytree(config.INPUTS_DIR / "villages", tmp_path / "villages")
+    (tmp_path / "bases").mkdir()
+    Image.new("RGB", (1280, 720)).save(tmp_path / "bases" / "home.png")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    monkeypatch.setattr(main, "get_llm", lambda: None)
+    c = TestClient(main.app)
+    r = c.post("/village/scout", json={"village_file": "village_01.json", "image_file": "home.png",
+                                       "now": "2026-12-05T12:00:00Z"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["markers"] and body["lines"] and body["summary"]
+    text = "\n".join(body["lines"])
+    for word in ("STORAGES", "BUILDERS", "WAR", "UPGRADE NEXT", "PLACEMENT"):
+        assert word in text
+    assert c.post("/village/scout", json={"image_file": "home.png"}).status_code == 400  # no file, no AI key
+
+
+def _png(w=1280, h=720) -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_read_grid_builds_calibration_from_corners():
+    from app import vision
+    llm = FakeLLM({"vision": [{"top": [100, 500], "right": [500, 900], "bottom": [900, 500], "left": [500, 100],
+                               "builder_button": [10, 450, 60, 550]}]})
+    g = vision.read_grid(_png(), llm)
+    cal = g["calibration"]
+    px, py = cal.to_image(22, 22)  # grid centre -> screen centre
+    assert abs(px - 640) < 2 and abs(py - 360) < 2
+    assert g["builder_button"] == {"u": 0.5, "v": 0.035}
+
+
+def test_rank_upgrade_rows_picks_and_says_wait():
+    rows = [{"name": "Air Defense", "level": 14, "cost": 5_000_000, "resource": "gold", "hours": 100, "box": [100, 100, 150, 400]},
+            {"name": "Archer Queen", "level": 99, "cost": 100_000, "resource": "dark_elixir", "hours": 150, "box": [200, 100, 250, 400]},
+            {"name": "Mystery Thing", "box": [300, 100, 350, 400]}]
+    v = sample(1).model_copy(update={"rules": ["no hero upgrades during CWL"],
+                                     "war": WarSchedule(type="CWL", battle_start="2026-12-06T08:00:00Z")})
+    out = vg.rank_upgrade_rows(rows, v, NOW)
+    assert out["verdict"] == "upgrade" and out["best"]["type"] == "AirDefense"
+    assert [r["type"] for r in out["ranked"]] == ["AirDefense", "Archer Queen"]  # unknown row dropped
+    busy = v.model_copy(update={"builders": [{"id": 1, "busy_until": "2026-12-09T00:00:00Z", "task": "x"}]})
+    assert vg.rank_upgrade_rows(rows, busy, NOW)["verdict"] == "wait"
+
+
+def test_moves_and_layout_steps():
+    placed, _ = vg.place(Village(town_hall=16))
+    seen = [type("B", (), {"type": "TownHall", "x": 10.0, "y": 10.0})()]
+
+    moves = vg.plan_moves(seen, placed)
+    assert moves and moves[0]["type"] == "TownHall" and moves[0]["to"] == {"x": 22, "y": 22}
+    steps = vg.layout_steps(placed, [{"name": "Town Hall", "box": [900, 0, 990, 80]}])
+    assert steps[0]["type"] == "TownHall" and steps[0]["tray"] == [900, 0, 990, 80]
+    assert len(steps) == sum(p.type != "Wall" for p in placed) + 1 and steps[-1]["type"] == "Wall"
+
+
+def test_overlay_jobs_poll_until_done(monkeypatch, tmp_path):
+    import shutil
+    import time as _t
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app import config, main
+    shutil.copytree(config.INPUTS_DIR / "villages", tmp_path / "villages")
+    (tmp_path / "bases").mkdir()
+    Image.new("RGB", (1280, 720)).save(tmp_path / "bases" / "home.png")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    monkeypatch.setattr(main, "get_llm", lambda: None)
+    with TestClient(main.app) as c:
+        jid = c.post("/village/layout-guide", json={"village_file": "village_01.json", "image_file": "home.png",
+                                                    "background": True}).json()["job"]
+        for _ in range(200):
+            j = c.get(f"/jobs/{jid}").json()
+            if j["state"] != "running":
+                break
+            _t.sleep(0.05)
+        assert j["state"] == "done", j
+        steps = j["result"]["steps"]
+        assert steps[0]["type"] == "TownHall" and abs(steps[0]["to_uv"]["u"] - 0.5) < 0.01
+        assert c.get("/jobs/nope").status_code == 404
+
+
+def test_defense_upgrade_that_clashes_with_war_is_demoted():
+    rows = [{"name": "Inferno Tower", "level": 9, "cost": 5_000_000, "resource": "gold", "hours": 200, "box": [100, 100, 150, 400]},
+            {"name": "Army Camp", "level": 12, "cost": 5_000_000, "resource": "elixir", "hours": 100, "box": [200, 100, 250, 400]}]
+    v = sample(1).model_copy(update={"war": WarSchedule(type="regular", battle_start="2026-12-06T08:00:00Z")})
+    out = vg.rank_upgrade_rows(rows, v, NOW)   # 200h defense can't finish before battle day (20h away)
+    by = {r["type"]: r for r in out["ranked"]}
+    assert by["InfernoTower"]["war_clash"] and not by["ArmyCamp"]["war_clash"]
+    assert out["best"]["type"] == "ArmyCamp"
+    far = sample(1).model_copy(update={"war": WarSchedule()})
+    assert not vg.rank_upgrade_rows(rows, far, NOW)["ranked"][0]["war_clash"]
+
+
+def test_base_needs_pick_the_weaker_side():
+    v = sample(1)
+    weak_air = v.model_copy(update={"buildings": [b.model_copy(update={"level": 1}) if b.type == "AirDefense" else b
+                                                  for b in v.buildings]})
+    n = vg.base_needs(weak_air)
+    assert n["air"] < n["ground"]
+    rows = [{"name": "Air Defense", "level": 2, "cost": 100, "resource": "gold", "hours": 10, "box": [1, 1, 50, 50]},
+            {"name": "Cannon", "level": 22, "cost": 100, "resource": "gold", "hours": 10, "box": [60, 1, 90, 50]}]
+    out = vg.rank_upgrade_rows(rows, weak_air.model_copy(update={"war": WarSchedule()}), NOW)
+    assert out["best"]["type"] == "AirDefense"

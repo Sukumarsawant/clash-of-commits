@@ -56,8 +56,14 @@ Every agent emits `AgentEvent`s through `ctx.say(...)`. They are streamed to `/w
 - **A rule type:** add it to `guardrails.parse_rules` and `guardrails.check`, plus a test.
 - **A new agent (e.g. the village Upgrade agent):** add `agents/<name>.py` with `run(state, ctx) -> dict`, a node and edges in a graph, and its events. Keep the same pattern: deterministic core plus optional LLM.
 
-## Planned: village mode agents (phase 2)
-- **Economy agent:** builders, lab, heroes and equipment, using the village state plus the API.
-- **Chief Reviewer (village):** checks rules like "no hero upgrades during CWL" against the war schedule.
+## Village mode: the Defense section (overlay "🛡 DEFENSE PLAN")
 
-These reuse the same Critic/guardrail and memory pattern. See PLAN.md.
+Graph `graph.run_village`: **Architect → Economist → Chief Reviewer** (the Chief Reviewer can send the queue back up to 2 times without the blocked steps).
+
+| Agent | File | Deterministic part (always runs) | LLM part (only with a key) |
+|---|---|---|---|
+| **Architect** | `agents/architect.py` | `village.place`: TH in the centre, rings (core/inner/outer/edge); each defense goes to the free spot that covers the most still-uncovered base tiles, then a repair pass moves outer defenses until **every base tile is reached by an air-hitting and a ground-hitting defense** (`Coverage`). Grades the current layout too when positions are known | none: positions never come from the LLM |
+| **Economist** | `agents/economist.py` | `resource_status` (gold/elixir/dark vs storage cap), `builder_status` (free/busy, free time), `weights` (category priority computed per village: how far behind defense/army/heroes are, full storages, war soon, player rules), `sequence` (greedy queue scheduled onto builders and money, each step's `war_impact`: finishes before battle day or not, hero out for the attacks, lab paused, home defense offline) | May reorder steps and add a note per step; unknown ids dropped, notes truncated |
+| **Chief Reviewer (village)** | `agents/village_chief.py` | Blocks hero upgrades during CWL/"no hero upgrades during war", costs above storage cap, rushing the TH; warns on coverage gaps, full storages not being spent, buildings still upgrading at battle day; writes the briefing | none |
+
+Inputs: `/village/scout` (overlay: captures the player's own village; vision reads buildings, resource bar and builder counter) or `/village/plan` (JSON). Village JSON in `inputs/villages/` gives levels and builder timers (the API has no buildings). With a player tag, heroes/troops and the clan's war times come from the API. Game data: `data/gamedata/village.json` (approximate costs, times, storage caps).

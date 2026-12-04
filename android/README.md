@@ -50,6 +50,14 @@ Panel buttons: **◐** cycles opacity (40/55/70/90%), **—** collapses it to a 
 
 Positions reuse the scout screenshot's grid, so keep the same zoom as when you scouted.
 
+## Your village: 🛡 DEFENSE
+Tap **🛡 DEFENSE ▾** for two actions. Each captures the screen, runs as a job on the PC (live progress in the panel) and never taps for you.
+
+- **💡 UPGRADE SUGGESTIONS.** A circle marks the **Build** button (bottom right). Tap it so the list of possible upgrades opens, then press **NEXT**. The agents read the list and check where your base stands (air defense, ground defense and troop capacity against the max for your Town Hall), your storages against each cost, and when the war attacks start. Defense, Clan Castle and Town Hall upgrades that would still be running when the attacks begin are pushed down (they would leave you broken); army, resource and similar upgrades stay fine during the war. The best upgrade is circled, or the panel says to wait and why. **NEXT** re-checks.
+- **🧩 LAYOUT OVERLAY.** Open an existing layout or a new empty one in the Layout Editor and zoom out. A low-opacity ghost of the full ideal base is drawn on the grid: every building as a named block (red defense, purple army, yellow resource, green CC, white TH) and cyan wall tiles. Drag your real buildings under their ghosts. **↻ REALIGN** re-reads the grid if the ghost is off.
+
+**👁** (panel header) hides or shows only the building overlay, while **—** minimizes only the panel. **✖ END** removes the overlay. In settings, pick your village file for building levels, builder timers and war times (the API has no buildings).
+
 ## Enemy data from the official API
 - **War / CWL:** with your player tag set, the backend reads your clan's current war roster. Gemini reads the enemy's name and map number from the scout screen, and the backend fetches that enemy's profile: TH level and hero levels.
 - **Any other enemy:** type their tag in "Enemy player tag".

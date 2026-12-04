@@ -12,6 +12,7 @@ import org.json.JSONObject;
 
 /**
  * Full-screen, touch-through layer that draws where to deploy: a ring + label per step.
+ * Defense mode instead outlines where every building of your village should go (colour = category).
  * Current steps are bright and pulse; the next ones within 10s are dim with a countdown; done ones vanish.
  */
 public class MarkerView extends View {
@@ -31,7 +32,149 @@ public class MarkerView extends View {
         textBg.setColor(Color.argb(170, 0, 0, 0));
     }
 
-    void setSteps(JSONArray s) { steps = s; invalidate(); }
+    void setSteps(JSONArray s) { steps = s; placement = null; guide = null; invalidate(); }
+
+    // ---------- defense mode: where each building should go ----------
+    private JSONArray placement;    // [{type, label, category, ring, u, v, poly: [[u,v] x4]}]
+
+    static final int WALL = Color.rgb(0, 229, 255);   // bright cyan: not used by any other category
+    private boolean ghost = false;   // low-opacity "ghost base" to build under
+
+    void setGhost(boolean g) { ghost = g; invalidate(); }
+
+    void setPlacement(JSONArray p) { placement = p; guide = null; ghost = false; invalidate(); }
+
+    // ---------- guide mode: pulsing circles / arrows telling the player where to tap or drag ----------
+    // marks: [{u, v, label, color: "tap"|"from"|"to", from_u?, from_v?, poly?: [[u,v] x4]}]
+    private JSONArray guide;
+
+    void setGuide(JSONArray g) { guide = g; placement = null; invalidate(); }
+
+    private void drawGuide(Canvas c, float w, float h, float dp) {
+        float pulse = (float) (0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 180.0));
+        for (int i = 0; i < guide.length(); i++) {
+            JSONObject m = guide.optJSONObject(i);
+            if (m == null) continue;
+            String kind = m.optString("color", "tap");
+            int col = "from".equals(kind) ? Color.rgb(239, 68, 68) : "to".equals(kind) ? Color.rgb(34, 197, 94)
+                    : Color.rgb(245, 158, 11);
+            float x = (float) m.optDouble("u") * w, y = (float) m.optDouble("v") * h;
+            JSONArray polys = m.optJSONArray("polys");  // many tiles at once (walls)
+            for (int q = 0; polys != null && q < polys.length(); q++) {
+                JSONArray pq = polys.optJSONArray(q);
+                android.graphics.Path wp = new android.graphics.Path();
+                for (int k = 0; k < 4; k++) {
+                    JSONArray pt = pq.optJSONArray(k);
+                    float px = (float) pt.optDouble(0) * w, py = (float) pt.optDouble(1) * h;
+                    if (k == 0) wp.moveTo(px, py); else wp.lineTo(px, py);
+                }
+                wp.close();
+                fill.setColor(WALL); fill.setAlpha(220);
+                c.drawPath(wp, fill);
+            }
+            JSONArray poly = m.optJSONArray("poly");
+            if (poly != null && poly.length() == 4) {
+                android.graphics.Path path = new android.graphics.Path();
+                for (int k = 0; k < 4; k++) {
+                    JSONArray pt = poly.optJSONArray(k);
+                    float px = (float) pt.optDouble(0) * w, py = (float) pt.optDouble(1) * h;
+                    if (k == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                }
+                path.close();
+                fill.setColor(col); fill.setAlpha(90);
+                c.drawPath(path, fill);
+            }
+            if (m.has("from_u")) {  // arrow from -> here
+                float fx = (float) m.optDouble("from_u") * w, fy = (float) m.optDouble("from_v") * h;
+                ring.setColor(Color.WHITE); ring.setAlpha(230); ring.setStrokeWidth(3 * dp);
+                c.drawLine(fx, fy, x, y, ring);
+                double a = Math.atan2(y - fy, x - fx), L = 14 * dp;
+                c.drawLine(x, y, (float) (x - L * Math.cos(a - 0.45)), (float) (y - L * Math.sin(a - 0.45)), ring);
+                c.drawLine(x, y, (float) (x - L * Math.cos(a + 0.45)), (float) (y - L * Math.sin(a + 0.45)), ring);
+            }
+            float r = (22 + 8 * pulse) * dp;
+            ring.setColor(col); ring.setAlpha(255); ring.setStrokeWidth(4 * dp);
+            fill.setColor(col); fill.setAlpha(60);
+            c.drawCircle(x, y, r, fill);
+            c.drawCircle(x, y, r, ring);
+            String label = m.optString("label");
+            if (!label.isEmpty()) {
+                text.setTextSize(14 * dp);
+                float tw = text.measureText(label);
+                float ly = y - r - 8 * dp;
+                c.drawRoundRect(x - tw / 2 - 6 * dp, ly - 16 * dp, x + tw / 2 + 6 * dp, ly + 5 * dp, 6 * dp, 6 * dp, textBg);
+                text.setColor(Color.WHITE);
+                c.drawText(label, x - tw / 2, ly, text);
+            }
+        }
+        postInvalidateDelayed(50);  // keep pulsing
+    }
+
+    static int categoryColor(String cat, String type) {
+        if ("TownHall".equals(type)) return Color.WHITE;
+        if ("ClanCastle".equals(type)) return Color.rgb(34, 197, 94);
+        switch (cat) {
+            case "defense": return Color.rgb(239, 68, 68);
+            case "army": return Color.rgb(168, 85, 247);
+            case "resource": return Color.rgb(250, 204, 21);
+            default: return Color.rgb(148, 163, 184);
+        }
+    }
+
+    /** Every building drawn as a little block where it should stand (base diamond + raised roof + name),
+     *  walls as grey tiles, so the player can put each real building on top of its ghost. */
+    private void drawPlacement(Canvas c, float w, float h, float dp) {
+        android.graphics.Path base = new android.graphics.Path(), roof = new android.graphics.Path();
+        for (int pass = 0; pass < 2; pass++) {      // walls first, buildings on top
+            for (int i = 0; i < placement.length(); i++) {
+                JSONObject b = placement.optJSONObject(i);
+                JSONArray poly = b == null ? null : b.optJSONArray("poly");
+                if (poly == null || poly.length() < 4) continue;
+                boolean wall = "wall".equals(b.optString("category"));
+                if (wall != (pass == 0)) continue;
+                float[] xs = new float[4], ys = new float[4];
+                for (int k = 0; k < 4; k++) {
+                    JSONArray pt = poly.optJSONArray(k);
+                    xs[k] = (float) pt.optDouble(0) * w;
+                    ys[k] = (float) pt.optDouble(1) * h;
+                }
+                base.reset();
+                base.moveTo(xs[0], ys[0]);
+                for (int k = 1; k < 4; k++) base.lineTo(xs[k], ys[k]);
+                base.close();
+                if (wall) {
+                    fill.setColor(WALL); fill.setAlpha(ghost ? 150 : 200);
+                    c.drawPath(base, fill);
+                    ring.setColor(WALL); ring.setAlpha(255); ring.setStrokeWidth(1.2f * dp);
+                    c.drawPath(base, ring);
+                    continue;
+                }
+                int col = categoryColor(b.optString("category"), b.optString("type"));
+                fill.setColor(col); fill.setAlpha(ghost ? 45 : 70);
+                c.drawPath(base, fill);
+                ring.setColor(col); ring.setAlpha(ghost ? 150 : 255); ring.setStrokeWidth(1.5f * dp);
+                c.drawPath(base, ring);
+                // raised roof: the footprint shrunk to 70% and lifted, like a building standing there
+                float cx = (xs[0] + xs[2]) / 2, cy = (ys[0] + ys[2]) / 2;
+                float lift = (ys[2] - ys[0]) * 0.45f;
+                roof.reset();
+                for (int k = 0; k < 4; k++) {
+                    float rx = cx + (xs[k] - cx) * 0.7f, ry = cy + (ys[k] - cy) * 0.7f - lift;
+                    if (k == 0) roof.moveTo(rx, ry); else roof.lineTo(rx, ry);
+                    c.drawLine(cx + (xs[k] - cx) * 0.7f, cy + (ys[k] - cy) * 0.7f, rx, ry, ring);
+                }
+                roof.close();
+                fill.setAlpha(ghost ? 90 : 200);
+                c.drawPath(roof, fill);
+                c.drawPath(roof, ring);
+                String label = b.optString("label");
+                text.setTextSize(10 * dp);
+                float tw = text.measureText(label);
+                text.setColor(ghost ? Color.WHITE : Color.BLACK);
+                c.drawText(label, cx - tw / 2, cy - lift + 4 * dp, text);
+            }
+        }
+    }
 
     void setElapsed(float e) { elapsed = e; invalidate(); }
 
@@ -53,6 +196,8 @@ public class MarkerView extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight(), dp = getResources().getDisplayMetrics().density;
+        if (guide != null) { drawGuide(c, w, h, dp); return; }
+        if (placement != null) { drawPlacement(c, w, h, dp); return; }
         int firstT = steps.length() > 0 ? steps.optJSONObject(0).optInt("t") : 0;
         float pulse = (float) (0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 180.0));
         int labelRow = 0;

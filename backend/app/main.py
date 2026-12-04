@@ -2,27 +2,29 @@ import asyncio
 import json
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics
+from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics, vision
+from app import village as village_mod
 from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
-from app.graph import run_battle
+from app.graph import run_battle, run_village
 from app.guardrails import RunCancelled, control
 from app.llm import get_llm, llm_configured, providers_from_config
-from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest
+from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest, VillageRequest, VillageBuilding, VillagePlan, VillageScoutRequest, WarSchedule
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
-SUBDIRS = {"bases": set(IMAGE_EXT), "layouts": {".json"}, "profiles": {".json"}, "armies": {".json"}}
+SUBDIRS = {"bases": set(IMAGE_EXT), "layouts": {".json"}, "profiles": {".json"}, "armies": {".json"}, "villages": {".json"}}
 MAX_UPLOAD = 10 * 1024 * 1024
 _run_lock = asyncio.Lock()
 
@@ -445,6 +447,314 @@ def _scout_summary(r: dict) -> str:
 
 
 # ---------- memory ----------
+
+# ---------- village mode: the Defense section ----------
+
+def _resolve_village(req: VillageRequest, allow_empty: bool = False) -> dict:
+    notes: list[str] = []
+    try:
+        if req.village is not None:
+            v = req.village
+        elif req.village_file:
+            v = village_mod.load(_read_json("villages", req.village_file))
+        elif allow_empty:  # the overlay reads the village from the screen
+            v = village_mod.Village(town_hall=1)
+        else:
+            raise HTTPException(400, "give a village: village_file or village")
+    except ValueError as exc:
+        raise HTTPException(400, f"village invalid: {exc}")
+    if req.player_tag:  # live TH / heroes / troops, and the real war schedule of the player's clan
+        player, source = _player(req.player_tag)
+        v = village_mod.refresh_from_player(v, player)
+        notes.append(f"Heroes and troops from the official API ({source}).")
+        clan = (player.get("clan") or {}).get("tag") or config.COC_CLAN_TAG
+        if clan:
+            try:
+                war = coc_api.war_schedule(clan)
+                ws = WarSchedule(**{k: war[k] for k in ("type", "prep_start", "battle_start", "battle_end")})                     if war else WarSchedule()
+                v = v.model_copy(update={"war": ws})
+                notes.append("War schedule from the API: " + (f"{war['type']} ({war['state']})" if war else "no war"))
+            except coc_api.CocApiError as exc:
+                notes.append(f"War schedule lookup failed ({exc}); using the village file's war.")
+    now = village_mod.parse_time(req.now) if req.now else None
+    return {"village": v, "rules": [r for r in req.rules if r.strip()], "notes": notes,
+            **({"now": now} if now else {})}
+
+
+@app.post("/village/plan")
+async def village_plan(req: VillageRequest):
+    """Defense section: placement with full air/ground coverage, resources, builders and the upgrade queue."""
+    inputs = _resolve_village(req)
+    return await _run_village(inputs, inputs.pop("notes"))
+
+
+# Overlay calls can take a minute (vision + agents). A single long HTTP request gets cut by Wi-Fi,
+# firewalls or the phone's read timeout, so overlays start a job and poll it every second instead.
+_jobs: dict[str, dict] = {}
+
+
+def _start_job(make) -> dict:
+    import uuid
+    jid = uuid.uuid4().hex[:12]
+    _jobs[jid] = {"state": "running", "progress": "starting…", "result": None, "error": None, "ts": time.time()}
+
+    async def runner():
+        try:
+            _jobs[jid]["result"] = await make(lambda msg: _jobs[jid].update(progress=msg))
+            _jobs[jid]["state"] = "done"
+        except HTTPException as exc:
+            _jobs[jid].update(state="error", error=str(exc.detail))
+        except Exception as exc:  # noqa: BLE001 - reported to the overlay
+            _jobs[jid].update(state="error", error=f"{type(exc).__name__}: {exc}")
+    for old in [k for k, j in _jobs.items() if time.time() - j["ts"] > 3600]:
+        _jobs.pop(old, None)
+    asyncio.get_running_loop().create_task(runner())
+    return {"job": jid}
+
+
+@app.get("/jobs/{jid}")
+def job(jid: str):
+    if jid not in _jobs:
+        raise HTTPException(404, "unknown job")
+    j = _jobs[jid]
+    return {"job": jid, "state": j["state"], "progress": j["progress"], "result": j["result"], "error": j["error"]}
+
+
+async def _say(progress, msg: str) -> None:
+    progress(msg)
+    await bus.broadcast(AgentEvent(agent="System", mode="village", type="system", content=msg))
+
+
+async def _own_village_image(req: VillageScoutRequest, progress) -> tuple[str, bytes]:
+    image, method = req.image_file, "given"
+    if not image:
+        await _say(progress, "Capturing your screen…")
+        try:
+            png, method = await asyncio.to_thread(capture.capture, req.capture_source)
+        except capture.CaptureError as exc:
+            raise HTTPException(503, f"capture failed: {exc}")
+        image = _save_capture(png)
+    await _say(progress, f"Working on this screenshot: {image} ({method})")
+    return image, _input_path("bases", image).read_bytes()
+
+
+async def _vision(fn, *args, what: str):
+    """One vision read; None (with the reason) instead of failing the whole plan."""
+    try:
+        return await asyncio.to_thread(fn, *args), None
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Could not read {what} ({str(exc)[:120]})."
+
+
+def _uv(cal, x: float, y: float) -> dict:
+    px, py = cal.to_image(x, y)
+    return {"u": round(min(max(px / cal.image_w, 0), 1), 4), "v": round(min(max(py / cal.image_h, 0), 1), 4)}
+
+
+@app.post("/village/scout")
+async def village_scout(req: VillageScoutRequest):
+    """Overlay SUGGESTIONS / BASE PLAN on the player's own village: capture (read-only), read buildings,
+    resource bar, builders and the grid with vision when an AI key is set, run the Defense agents, return
+    the text, footprint markers for every building and the moves (from -> to) for the current layout."""
+    if req.background:
+        return _start_job(lambda progress: _village_scout(req, progress))
+    return await _village_scout(req, lambda _m: None)
+
+
+async def _village_scout(req: VillageScoutRequest, progress) -> dict:
+    image, img_bytes = await _own_village_image(req, progress)
+    inputs = _resolve_village(req, allow_empty=True)
+    notes = inputs.pop("notes") + [f"Screenshot: {image}"]
+    v = inputs["village"]
+    now = inputs.get("now") or datetime.now(timezone.utc)
+    w, h = vision.image_size(img_bytes)
+    cal = village_mod.default_calibration(w, h)
+    ui_marks: dict = {}
+    seen: list = []
+    from_screen = False
+    llm = get_llm()
+    if llm is not None:
+        await _say(progress, "Reading your village: buildings, resource bar, builders and grid (AI vision)…")
+        (hud, e1), (grid, e2), (layout, e3) = await asyncio.gather(
+            _vision(vision.read_village_hud, img_bytes, llm, what="the resource bar"),
+            _vision(vision.read_grid, img_bytes, llm, what="the grid corners"),
+            _vision(vision.read_base, img_bytes, IMAGE_EXT[Path(image).suffix.lower()], llm, image,
+                    what="the buildings"))
+        notes += [e for e in (e1, e2, e3) if e]
+        if hud:
+            v, hud_notes = village_mod.apply_hud(v, hud, now)
+            notes += hud_notes
+        if layout is not None:
+            cal = layout.calibration or cal
+            seen = [VillageBuilding(type=d.type, level=d.level or 1, x=d.x, y=d.y) for d in layout.defenses]
+            if not v.buildings:  # no village file: what's on screen is the village (Architect grades it)
+                v = v.model_copy(update={"buildings": seen, "town_hall": layout.town_hall})
+                from_screen = True
+            notes.append(f"Read {len(seen)} buildings of your TH{layout.town_hall} village from the screen.")
+        if grid and grid.get("calibration") and layout is None:
+            cal = grid["calibration"]
+        if grid and grid.get("builder_button"):
+            ui_marks["builder_button"] = grid["builder_button"]
+    else:
+        notes.append("No AI key: storages/builders come from the village file; markers assume a centred, "
+                     "fully zoomed-out view.")
+    if v.town_hall <= 1:
+        raise HTTPException(400, "no village: pick your village file in the overlay settings, or set an AI key "
+                                 "so the screen can be read")
+    inputs["village"] = v
+    await _say(progress, "Agents planning placement and upgrades…")
+    result = await _run_village(inputs, notes)
+    plan = VillagePlan.model_validate(result["plan"])
+    if seen and not from_screen:
+        cur = village_mod.coverage([(b.type, b.x, b.y) for b in seen], v.town_hall)
+        plan.current_coverage = cur
+        result["plan"]["current_coverage"] = cur.model_dump()
+    moves = village_mod.plan_moves(seen, plan.placement) if seen else []
+    result["moves"] = [{**m, "from_uv": _uv(cal, m["from"]["x"], m["from"]["y"]),
+                        "to_uv": _uv(cal, m["to"]["x"], m["to"]["y"])} for m in moves]
+    result["markers"] = village_mod.screen_markers(plan.placement, cal)
+    result["ui"] = ui_marks
+    lines = notes + [""] + village_mod.overlay_lines(plan)
+    if seen:
+        lines += ["", f"MOVES  {len(moves)} buildings are not where they should be"
+                  + (" (many: easier in the Layout Editor)" if len(moves) > 15 else "")]
+        lines += [f"  {i + 1}. {m['type']}: move {m['dist']:.0f} tiles ({m['ring']})" for i, m in enumerate(moves[:10])]
+    result["lines"] = lines
+    result["summary"] = plan.briefing
+    result["image"] = image
+    return result
+
+
+@app.post("/village/upgrade-pick")
+async def village_upgrade_pick(req: VillageScoutRequest):
+    """Overlay START DEFENSE, step 2: the Builders menu is open on screen. Read its rows and say which one
+    to tap (circle on it), or that it's better to wait."""
+    if req.background:
+        return _start_job(lambda progress: _upgrade_pick(req, progress))
+    return await _upgrade_pick(req, lambda _m: None)
+
+
+async def _upgrade_pick(req: VillageScoutRequest, progress) -> dict:
+    image, img_bytes = await _own_village_image(req, progress)
+    inputs = _resolve_village(req, allow_empty=True)
+    v = inputs["village"]
+    now = inputs.get("now") or datetime.now(timezone.utc)
+    llm = get_llm()
+    if llm is None:
+        raise HTTPException(400, "reading the Builders menu needs an AI key (LLM1_API_KEY or GEMINI_API_KEY)")
+    await _say(progress, "Reading the Builders menu and your resource bar (AI vision)…")
+    (rows, e1), (hud, _e2) = await asyncio.gather(
+        _vision(vision.read_upgrade_list, img_bytes, llm, what="the Builders menu"),
+        _vision(vision.read_village_hud, img_bytes, llm, what="the resource bar"))
+    if rows is None:
+        raise HTTPException(502, e1 or "could not read the Builders menu")
+    if hud:
+        v, _n = village_mod.apply_hud(v, hud, now)
+    if v.town_hall <= 1:
+        v = v.model_copy(update={"town_hall": (hud or {}).get("town_hall_level") or 16})
+    await _say(progress, f"Scoring {len(rows)} possible upgrades for you…")
+    out = village_mod.rank_upgrade_rows(rows, v, now)
+    best = out["best"]
+    out["marker"] = ({**vision.box_center_uv(best["box"]), "label": "TAP: " + best["name"]}
+                     if best and out["verdict"] == "upgrade" else None)
+    lines = [("✔ UPGRADE: " if out["verdict"] == "upgrade" else "✋ WAIT: ") + out["advice"], ""]
+    nd = out.get("needs")
+    if nd:
+        weakest = min(nd, key=nd.get)
+        lines.append("BASE vs max for TH" + str(v.town_hall) + ": " + ", ".join(
+            f"{k} {n:.0%}" for k, n in nd.items()) + f"  -> weakest: {weakest}")
+    else:
+        lines.append("Pick your village file in settings so the base's air/ground/troop levels can be analysed.")
+    st = {r.resource: r for r in village_mod.resource_status(v)}
+    lines.append("STORAGE: " + ", ".join(f"{village_mod.LABEL[k]} {village_mod._fmt_amount(r.amount)}/"
+                                         f"{village_mod._fmt_amount(r.cap)}" for k, r in st.items()))
+    war = village_mod.normalize_war(v.war)
+    lines.append("WAR: " + (f"attacks start {war.battle_start[5:16].replace('T', ' ')} UTC (defense/CC upgrades must finish before)"
+                            if war.type != "none" else "none scheduled"))
+    lines.append("")
+    for i, r in enumerate(out["ranked"][:6], 1):
+        lines.append(f"{i}. {r['name']} -> {r['to_level']}  {village_mod._fmt_amount(r['cost'])} "
+                     f"{village_mod.LABEL[r['resource']]}, {village_mod._fmt_hours(r['hours'])}  score {r['score']:.1f}")
+        lines += [f"     {x}" for x in r["reasons"][:3]]
+    out["lines"] = lines
+    out["image"] = image
+    await _say(progress, out["advice"])
+    return out
+
+
+@app.post("/village/layout-guide")
+async def village_layout_guide(req: VillageScoutRequest):
+    """Overlay LAYOUT EDITOR: empty layout with buildings in the bottom tray. Returns one step per building:
+    circle on its tray item, outline where to drop it. The player drags; we only draw."""
+    if req.background:
+        return _start_job(lambda progress: _layout_guide(req, progress))
+    return await _layout_guide(req, lambda _m: None)
+
+
+async def _layout_guide(req: VillageScoutRequest, progress) -> dict:
+    image, img_bytes = await _own_village_image(req, progress)
+    inputs = _resolve_village(req, allow_empty=True)
+    v = inputs["village"]
+    w, h = vision.image_size(img_bytes)
+    cal = village_mod.default_calibration(w, h)
+    tray: list = []
+    notes = []
+    llm = get_llm()
+    if llm is not None:
+        await _say(progress, "Reading the editor grid and the building tray (AI vision)…")
+        (grid, e1), (tray_r, e2) = await asyncio.gather(
+            _vision(vision.read_grid, img_bytes, llm, what="the grid corners"),
+            _vision(vision.read_tray, img_bytes, llm, what="the building tray"))
+        notes += [e for e in (e1, e2) if e]
+        if grid and grid.get("calibration"):
+            cal = grid["calibration"]
+        else:
+            notes.append("Grid corners not found: targets assume a centred, fully zoomed-out grid.")
+        tray = tray_r or []
+    else:
+        notes.append("No AI key: targets assume a centred, fully zoomed-out grid; find each building in the tray yourself.")
+    if v.town_hall <= 1:
+        raise HTTPException(400, "pick your village file in the overlay settings (it says which buildings you have)")
+    await _say(progress, "Planning where every building goes (full air + ground coverage)…")
+    placed, cov = await asyncio.to_thread(village_mod.place, v)
+    steps = village_mod.layout_steps(placed, tray)
+    out_steps = []
+    for st in steps:
+        hfp = st["footprint"] / 2
+        x, y = st["to"]["x"], st["to"]["y"]
+        poly = [_uv(cal, a, b) for a, b in ((x - hfp, y - hfp), (x + hfp, y - hfp), (x + hfp, y + hfp), (x - hfp, y + hfp))]
+        if st.get("walls"):
+            st = {**st, "polys": [[[q["u"], q["v"]] for q in (_uv(cal, wx - .5, wy - .5), _uv(cal, wx + .5, wy - .5),
+                                                             _uv(cal, wx + .5, wy + .5), _uv(cal, wx - .5, wy + .5))]
+                                  for wx, wy in ((w_["x"], w_["y"]) for w_ in st["walls"])]}
+            st.pop("walls")
+        out_steps.append({**st, "to_uv": _uv(cal, x, y), "poly": [[p["u"], p["v"]] for p in poly],
+                          "tray_uv": vision.box_center_uv(st["tray"]) if st["tray"] else None})
+    await _say(progress, f"{len(out_steps)} buildings to place. Coverage air {cov.air_pct:.0f}% / ground {cov.ground_pct:.0f}%.")
+    return {"steps": out_steps, "markers": village_mod.screen_markers(placed, cal), "notes": notes, "coverage": cov.model_dump(exclude={"air_grid", "ground_grid"}),
+            "image": image}
+
+
+async def _run_village(inputs: dict, notes: list[str]) -> dict:
+    if _run_lock.locked():
+        raise HTTPException(409, "a run is already in progress")
+    async with _run_lock:
+        loop = asyncio.get_running_loop()
+        bus.reset()
+
+        def emit(ev: AgentEvent) -> None:
+            asyncio.run_coroutine_threadsafe(bus.broadcast(ev), loop).result()
+
+        ctx = Ctx(emit=emit, llm=get_llm(), deadline=time.time() + config.RUN_TIME_LIMIT)
+        for n in notes:
+            emit(AgentEvent(agent="System", mode="village", type="system", content=n))
+        try:
+            final = await asyncio.to_thread(run_village, inputs, ctx)
+        except Exception as exc:
+            await bus.broadcast(AgentEvent(agent="System", mode="village", type="error", content=str(exc)))
+            raise HTTPException(500, f"village plan failed: {exc}")
+    return {"plan": final["plan"].model_dump(), "tokens": ctx.tokens()}
+
 
 @app.get("/runs")
 def runs():

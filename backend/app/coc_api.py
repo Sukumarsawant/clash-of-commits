@@ -159,6 +159,38 @@ def war_roster(clan_tag: str, **kw) -> dict | None:
     return found
 
 
+def war_schedule(clan_tag: str, **kw) -> dict | None:
+    """Times of our clan's current war (regular, else CWL): {type, state, prep_start, battle_start, battle_end}
+    in the API's time format, or None when not in a war."""
+    tag = encode_tag(clan_tag)
+
+    def times(war: dict, kind: str) -> dict:
+        return {"type": kind, "state": war.get("state"), "prep_start": war.get("preparationStartTime"),
+                "battle_start": war.get("startTime"), "battle_end": war.get("endTime")}
+    try:
+        war = _get(f"/clans/{tag}/currentwar", f"war of clan {clan_tag}", **kw)
+        if war.get("state") in ACTIVE_WAR:
+            return times(war, "regular")
+    except CocAuthError:
+        raise
+    except CocApiError:
+        pass
+    try:
+        group = _get(f"/clans/{tag}/currentwar/leaguegroup", f"CWL group of clan {clan_tag}", **kw)
+    except CocNotFound:
+        return None
+    for rnd in group.get("rounds", []):  # the earliest round not finished yet
+        for wt in rnd.get("warTags", []):
+            if not wt or wt == "#0":
+                continue
+            war = _get(f"/clanwarleagues/wars/{encode_tag(wt)}", f"CWL war {wt}", **kw)
+            if _opponent_side(war, clan_tag) is not None and war.get("state") in ACTIVE_WAR:
+                out = times(war, "CWL")
+                out["battle_end"] = None  # CWL runs 7 rounds: let the planner extend the window
+                return out
+    return None
+
+
 def get_player_cached(tag: str, **kw) -> tuple[dict, str]:
     """Live call, saved to data/cache; if the API fails, fall back to the last saved copy.
     Returns (player_json, "api" | "cache")."""

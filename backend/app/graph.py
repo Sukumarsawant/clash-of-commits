@@ -83,3 +83,56 @@ def run_battle(inputs: State, ctx: Ctx, control: Control | None = None, delay: f
     final = build_graph(ctx, control, delay).invoke(init, {"recursion_limit": 30})
     ctx.say("System", "system", f"Session finished. LLM tokens used: {ctx.tokens()}")
     return final
+
+
+# ---------- village mode: the Defense section ----------
+# Architect (placement + coverage) -> Economist (resources, builders, upgrade queue) -> Chief Reviewer
+# -(blocked steps)-> Economist ... -> END
+
+class VillageState(TypedDict, total=False):
+    village: Any          # Village
+    now: Any              # datetime to plan from
+    rules: list[str]
+    placement: list
+    coverage: Any
+    current_coverage: Any
+    resources: list
+    builders: list
+    free_builders: int
+    war: Any
+    weights: dict
+    weight_reasons: list
+    sequence: list
+    issues: list
+    excluded: list[str]
+    round: int
+    approved: bool
+    plan: Any             # VillagePlan
+
+
+def build_village_graph(ctx: Ctx):
+    def wrap(fn):
+        def node(state: VillageState) -> dict:
+            if ctx.cancelled():
+                raise RunCancelled()
+            return fn(state, ctx)
+        return node
+
+    g = StateGraph(VillageState)
+    g.add_node("architect", wrap(agents.architect.run))
+    g.add_node("economist", wrap(agents.economist.run))
+    g.add_node("chief", wrap(agents.village_chief.run))
+    g.add_edge(START, "architect")
+    g.add_edge("architect", "economist")
+    g.add_edge("economist", "chief")
+    g.add_conditional_edges("chief", lambda s: END if s.get("approved") else "economist",
+                            {END: END, "economist": "economist"})
+    return g.compile()
+
+
+def run_village(inputs: VillageState, ctx: Ctx) -> VillageState:
+    ctx.say("System", "system", "Defense planning started", mode="village")
+    init: VillageState = {"round": 0, "issues": [], "excluded": [], "rules": [], **inputs}
+    final = build_village_graph(ctx).invoke(init, {"recursion_limit": 20})
+    ctx.say("System", "system", f"Defense plan ready. LLM tokens used: {ctx.tokens()}", mode="village")
+    return final
