@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "tag": "#SAMPLE02",
+  "name": "Sample Village 2",
+  "townHallLevel": 15,
+  "builders": [
+    {"id": 1, "busy_until": "2026-12-05T02:00:00Z", "task": "Eagle Artillery 4"},
+    {"id": 2, "busy_until": null, "task": null}
+  ],
+  "laboratory": {"busy_until": "2026-12-04T20:00:00Z", "task": "Super Wall Breaker 5"},
+  "heroes": [
+    {"name": "Barbarian King", "level": 75, "maxLevel": 80},
+    {"name": "Archer Queen", "level": 78, "maxLevel": 80}
+  ],
+  "troops": [
+    {"name": "Hog Rider", "level": 11, "maxLevel": 12}
+  ],
+  "war_schedule": {"next_war_start": "2026-12-10T08:00:00Z", "type": "regular"},
+  "rules": ["prioritize offense over defenses"]
+}

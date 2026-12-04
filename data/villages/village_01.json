@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "tag": "#SAMPLE01",
+  "name": "Sample Village 1",
+  "townHallLevel": 16,
+  "builders": [
+    {"id": 1, "busy_until": "2026-12-04T15:00:00Z", "task": "Archer Tower 21"},
+    {"id": 2, "busy_until": "2026-12-04T15:30:00Z", "task": "Cannon 22"},
+    {"id": 3, "busy_until": null, "task": null}
+  ],
+  "laboratory": {"busy_until": null, "task": null},
+  "heroes": [
+    {"name": "Barbarian King", "level": 85, "maxLevel": 90},
+    {"name": "Archer Queen", "level": 88, "maxLevel": 90},
+    {"name": "Grand Warden", "level": 62, "maxLevel": 65}
+  ],
+  "troops": [
+    {"name": "Dragon", "level": 9, "maxLevel": 10},
+    {"name": "Valkyrie", "level": 10, "maxLevel": 11}
+  ],
+  "war_schedule": {"next_war_start": "2026-12-07T08:00:00Z", "type": "CWL"},
+  "rules": ["no hero upgrades during CWL"]
+}
