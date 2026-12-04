@@ -26,3 +26,9 @@ def test_canonical_building_aliases():
 def test_capacity_clamps():
     assert gamedata.capacity(30) == gamedata.capacity(17)
     assert gamedata.capacity(1) == gamedata.capacity(7)
+
+
+def test_defenses_define_positive_max_level():
+    for name, info in gamedata.defenses().items():
+        if info["dps"] > 0:
+            assert isinstance(info.get("max_level"), int) and info["max_level"] > 0, name
