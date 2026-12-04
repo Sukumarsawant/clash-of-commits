@@ -12,3 +12,7 @@ node_modules/
 data/cache/
 inputs/layouts/*.vision.json
 inputs/bases/*.png
+data/overlay_settings.json
+inputs/bases/check_*.png
+android/build/
+android/debug.keystore

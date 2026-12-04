@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from app import guardrails
+from app import config, guardrails
 from app.schemas import Issue
 
 SYSTEM = (
@@ -28,7 +28,7 @@ def run(state: dict, ctx) -> dict:
         issues += guardrails.check(s, a, armory, rules, stats)
 
     _, free_rules = guardrails.parse_rules(rules)
-    llm = None if rnd else ctx.ask("Critic", json.dumps({
+    llm = None if (rnd or not config.CRITIC_LLM) else ctx.ask("Critic", json.dumps({
         "player_rules": rules, "rules_needing_judgement": free_rules,
         "base": {"town_hall": a.town_hall, "anti_air_share": a.air_share, "cc_central": a.cc_central,
                  "key_threats": [{"type": t.type, "level": t.level, "x": t.x, "y": t.y} for t in a.key_threats],

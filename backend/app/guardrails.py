@@ -95,9 +95,22 @@ def check(sc: Scenario, a: Analysis, armory: Armory, rules: list[str], stats: di
 
 # ---------- human pause / resume ----------
 
+class RunCancelled(Exception):
+    pass
+
+
 class Control:
     def __init__(self) -> None:
         self._go = threading.Event()
+        self._go.set()
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        self._go.set()  # wake a paused run so it can stop
+
+    def reset(self) -> None:
+        self.cancelled = False
         self._go.set()
 
     @property

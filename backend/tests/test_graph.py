@@ -1,5 +1,6 @@
 """The agent team end to end (deterministic mode and with a fake Gemini)."""
-from app import army, memory
+import pytest
+from app import army, config, memory
 from app.agents.base import Ctx
 from app.graph import run_battle
 from app.guardrails import Control
@@ -35,7 +36,8 @@ def test_rule_rejection_makes_tactician_revise_by_style():
     assert final["round"] == 1  # one rejection, then approval
 
 
-def test_llm_critic_block_is_honoured_and_reranking_applied():
+def test_llm_critic_block_is_honoured_and_reranking_applied(monkeypatch):
+    monkeypatch.setattr(config, "CRITIC_LLM", True)
     llm = FakeLLM({
         "strategist": [{"ranking": ["edrag_spam", "qc_lalo"],
                         "plans": [{"tactic_id": "edrag_spam", "why_this_base": "Chain from the bottom."}]}],
@@ -104,3 +106,31 @@ def test_malformed_llm_replies_do_not_crash():
                    "Critic": [{"issues": {"a": 1}}], "Reviewer": [{"briefing": 5}]})
     final, _ = run(inputs(), llm)
     assert final["approved"] and isinstance(final["briefing"], str)
+
+
+def test_plans_are_tuned_to_the_base_and_cancel_stops_run():
+    from app.guardrails import Control, RunCancelled
+    a = run(inputs("anti_ground_th16"))[0]["scenarios"][0]
+    b = run(inputs("anti_air_th16"))[0]["scenarios"][0]
+    assert (a.id, a.army, a.spells) != (b.id, b.army, b.spells)
+    ctl = Control()
+    ctl.cancel()
+    with pytest.raises(RunCancelled):
+        run_battle(inputs(), Ctx(emit=lambda e: None), ctl)
+
+
+def test_strategist_army_is_validated():
+    inp = inputs()
+    owned = list(inp["armory"].troops)[:2]
+    llm = FakeLLM({"strategist": [{"plans": [{"tactic_id": "qc_hybrid", "army": {"Unicorn": 50, "Hog Rider": 5}}]}]})
+    final, _ = run(inp, llm)
+    hybrid = next((s for s in final["scenarios"] if s.id == "qc_hybrid"), None)
+    if hybrid:  # invalid composition (unknown unit / far under camp space) is ignored
+        assert "Unicorn" not in hybrid.army and hybrid.army.get("Hog Rider", 0) > 5
+
+
+def test_instructions_name_buildings():
+    a = run(inputs("anti_ground_th16"))[0]["scenarios"][0]
+    text = " ".join(p.text for p in a.phases) + " ".join(s.note for s in a.deploy)
+    assert "beside" in text or "tiles from" in text
+    assert "Inferno Tower" in text or "Eagle" in text or "Monolith" in text

@@ -102,6 +102,7 @@ def analyze(layout: BaseLayout) -> Analysis:
 
     return Analysis(
         features=features,
+        landmarks=[{"type": d.type, "level": d.level, "x": d.x, "y": d.y} for d in layout.defenses],
         town_hall=th,
         air_total=round(air_total, 1),
         ground_total=round(ground_total, 1),
@@ -121,6 +122,34 @@ def analyze(layout: BaseLayout) -> Analysis:
         ground_grid=[[round(v, 1) for v in row] for row in ground],
         unknown_types=sorted(unknown),
     )
+
+
+SPOKEN = {"AirDefense": "Air Defense", "InfernoTower": "Inferno Tower", "EagleArtillery": "Eagle Artillery",
+          "XBow": "X-Bow", "ClanCastle": "Clan Castle", "TownHall": "Town Hall", "WizardTower": "Wizard Tower",
+          "BombTower": "Bomb Tower", "ArcherTower": "Archer Tower", "HiddenTesla": "Hidden Tesla", "AirSweeper": "Air Sweeper",
+          "Scattershot": "Scattershot", "Monolith": "Monolith", "Mortar": "Mortar", "Cannon": "Cannon",
+          "GoldStorage": "Gold Storage", "ElixirStorage": "Elixir Storage", "DarkElixirStorage": "Dark Elixir Storage",
+          "BuilderHut": "Builder Hut", "MultiArcherTower": "Multi-Archer Tower", "RicochetCannon": "Ricochet Cannon"}
+
+
+def spoken(b: dict) -> str:
+    name = SPOKEN.get(b["type"], b["type"])
+    return f"{name} (lvl {b['level']})" if b.get("level") else name
+
+
+def landmark(a: Analysis, p: Point, kinds: tuple[str, ...] | None = None) -> str:
+    """Words for a spot on the map: the closest recognisable building, e.g. 'beside the Inferno Tower (lvl 8)'."""
+    best, dist = None, 1e9
+    for b in a.landmarks:
+        if kinds and b["type"] not in kinds:
+            continue
+        d = math.hypot(b["x"] - p.x, b["y"] - p.y)
+        if d < dist:
+            best, dist = b, d
+    if best is None:
+        return "the base edge"
+    how = "right beside" if dist < 4 else f"about {round(dist)} tiles from"
+    return f"{how} the {spoken(best)}"
 
 
 def _clamp(v: float) -> float:

@@ -14,7 +14,9 @@ const AGENT_COLOR: Record<string, string> = {
 
 export default function AgentFeed({ events }: { events: AgentEvent[] }) {
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [events.length]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [events.length]);
   const tokens = events.reduce((m, e) => Math.max(m, e.tokens), 0);
 
   return (

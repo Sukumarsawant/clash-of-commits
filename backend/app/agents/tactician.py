@@ -65,9 +65,33 @@ def _prompt(state, scenarios, issues) -> str:
         "reply_format": {"ranking": ["tactic_id best first"], "plans": [{
             "tactic_id": "...", "entry_side": "one of sides", "why_this_base": "1-2 sentences",
             "confidence_shift": 0.0,
+            "army": {"<owned troop name>": 0},          # optional: your own composition for THIS base
+            "spells": {"<owned spell name>": 0},         # optional
             "spell_targets": [{"spell": "exact spell name from candidate spells", "building": 0, "t": 60, "why": "..."}],
             "steps": [{"t": 0, "text": "..."}]}]},
     })
+
+
+def _apply_composition(sc, plan: dict, state) -> bool:
+    """Accept the strategist's own army/spells only if every unit is owned and everything fits the camps."""
+    arm = state["armory"]
+    if arm.fixed_army is not None:  # custom army is used exactly as given
+        return False
+    t = gamedata.tactic(sc.id)
+    changed = False
+    troops, tt = plan.get("army"), gamedata.troops()
+    if isinstance(troops, dict) and troops:
+        new = {n: int(c) for n, c in troops.items() if n in arm.troops and isinstance(c, (int, float)) and int(c) > 0}
+        if new and t and all(c in new for c in t["core"]) and                 tactics.troop_housing(new) <= arm.capacity_troops and tactics.troop_housing(new) >= 0.8 * arm.capacity_troops:
+            if new != sc.army:
+                sc.army, sc.housing, changed = new, tactics.troop_housing(new), True
+    spells = plan.get("spells")
+    if isinstance(spells, dict) and spells:
+        new = {n: int(c) for n, c in spells.items() if n in arm.spells and isinstance(c, (int, float)) and int(c) > 0}
+        if new and tactics.spell_housing(new) <= arm.capacity_spells and new != sc.spells:
+            sc.spells, sc.spell_housing, changed = new, tactics.spell_housing(new), True
+            sc.spell_drops = [d for d in sc.spell_drops if d.spell in new]
+    return changed
 
 
 def apply_strategy(sc, plan: dict, state) -> bool:
@@ -102,6 +126,7 @@ def apply_strategy(sc, plan: dict, state) -> bool:
     if isinstance(why, str) and why.strip():
         sc.notes = why.strip()[:400]
         used = True
+    used |= _apply_composition(sc, plan, state)
     shift = plan.get("confidence_shift")
     if isinstance(shift, (int, float)) and shift:
         shift = max(-0.5, min(0.5, float(shift)))

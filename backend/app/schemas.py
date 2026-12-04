@@ -139,6 +139,7 @@ class Analysis(BaseModel):
     air_grid: list[list[float]]
     ground_grid: list[list[float]]
     unknown_types: list[str] = Field(default_factory=list)
+    landmarks: list[dict] = Field(default_factory=list)  # every non-wall building: type, level, x, y
     enemy: dict | None = None  # official-API facts about the defender (TH, heroes); see enemy.summarize
 
 

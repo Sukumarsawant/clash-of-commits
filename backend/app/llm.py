@@ -160,6 +160,7 @@ class LLMChain:
         self.net_retries, self.net_backoff = 3, 2.0  # network drops: wait 2s, 4s, 6s before giving up
         self.sleep = time.sleep
         self.deadline = time.time() + 10_000  # set per run by the agents' Ctx
+        self.cancelled = lambda: False       # set per run: True stops all further calls
 
     def _route(self) -> list[tuple[Provider, str]]:
         return [(p, m) for p in self.providers if p.name not in self.dead
@@ -178,6 +179,8 @@ class LLMChain:
                 continue
             attempt = 0
             while True:
+                if self.cancelled():
+                    raise LLMError("cancelled")
                 left = self.deadline - time.time()
                 if left < 5:
                     errors.append("run time limit reached")

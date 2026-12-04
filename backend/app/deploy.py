@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 
 from app import gamedata
+from app.analysis import landmark
 from app.schemas import GRID, Analysis, BaseLayout, DeployStep, Point, Scenario
 
 BREAKERS = {"Wall Breaker", "Super Wall Breaker"}
@@ -35,9 +36,19 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
     qc = sc.id.startswith("qc_")
     steps: list[DeployStep] = []
 
+    edge = f"{sc.entry_side} edge"
+
     def add(t, kind, unit, count, p: Point, note):
         if count > 0:
-            steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=p.x, y=p.y, note=note))
+            where = landmark(a, p) if kind != "spell" else ""
+            if kind == "spell":
+                note = note.split(" on ", 1)[-1] if " on " in note else note
+                where = "on " + (note if note.startswith("the ") else landmark(a, p))
+                note = ""
+            else:
+                where = f"on the {edge}, {where}"
+            steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=p.x, y=p.y,
+                                    note=(f"{where}. {note}" if note else where).strip(". ") ))
 
     nearest_ad = min((th for th in a.key_threats if th.type == "AirDefense"),
                      key=lambda th: (th.x - entry.x) ** 2 + (th.y - entry.y) ** 2, default=None)

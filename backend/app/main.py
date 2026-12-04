@@ -13,7 +13,7 @@ from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
 from app.graph import run_battle
-from app.guardrails import control
+from app.guardrails import RunCancelled, control
 from app.llm import get_llm, llm_configured, providers_from_config
 from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest
 
@@ -226,19 +226,50 @@ async def run(req: RunRequest):
     return await _execute(_resolve(req))
 
 
+_run_seq = 0
+
+
+@app.post("/cancel")
+async def cancel_run():
+    """Stop the scouting run in progress (the overlay's CANCEL button)."""
+    was = _run_lock.locked()
+    control.cancel()
+    if was:
+        await bus.broadcast(AgentEvent(agent="Human", type="system", content="Scouting cancelled"))
+    return {"cancelled": was}
+
+
 async def _execute(inputs: dict) -> dict:
+    global _run_seq
     async with _run_lock:
         loop = asyncio.get_running_loop()
+        control.reset()
+        _run_seq += 1
+        mine = _run_seq
         bus.reset()
 
         def emit(ev: AgentEvent) -> None:
-            asyncio.run_coroutine_threadsafe(bus.broadcast(ev), loop).result()
+            if mine == _run_seq:  # a cancelled run that is still winding down must stay silent
+                asyncio.run_coroutine_threadsafe(bus.broadcast(ev), loop).result()
 
         ctx = Ctx(emit=emit, llm=get_llm(), rounds=config.MAX_CRITIC_ROUNDS, stats_fn=memory.tactic_stats,
-                  deadline=time.time() + config.RUN_TIME_LIMIT,
+                  deadline=time.time() + config.RUN_TIME_LIMIT, cancelled=lambda: control.cancelled or mine != _run_seq,
                   fetch_player=lambda tag: coc_api.get_player_cached(tag)[0])
+        if ctx.llm is not None:
+            ctx.llm.cancelled = ctx.cancelled
+        task = asyncio.ensure_future(asyncio.to_thread(run_battle, inputs, ctx, control, config.STEP_DELAY))
         try:
-            final = await asyncio.to_thread(run_battle, inputs, ctx, control, config.STEP_DELAY)
+            while not task.done():  # wake up often so CANCEL answers at once, not when Gemini finally replies
+                await asyncio.wait({task}, timeout=0.3)
+                if control.cancelled:
+                    _run_seq += 1  # silence the orphaned thread; it stops at its next checkpoint
+                    task.add_done_callback(lambda t: t.exception())
+                    raise HTTPException(409, "scouting cancelled")
+            final = task.result()
+        except HTTPException:
+            raise
+        except RunCancelled:
+            raise HTTPException(409, "scouting cancelled")
         except Exception as exc:  # surface agent failures on the board and to the caller
             await bus.broadcast(AgentEvent(agent="System", type="error", content=str(exc)))
             raise HTTPException(500, f"run failed: {exc}")

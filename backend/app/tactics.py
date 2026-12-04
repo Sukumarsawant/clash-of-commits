@@ -10,7 +10,7 @@ import math
 from typing import Callable
 
 from app import gamedata
-from app.analysis import AIR_BIAS_REF, entry_geometry, path_exposure
+from app.analysis import AIR_BIAS_REF, entry_geometry, landmark, path_exposure, spoken
 from app.army import spell_housing, troop_housing
 from app.schemas import Analysis, Armory, Phase, Point, Scenario, SpellDrop
 
@@ -79,6 +79,72 @@ def fit_army(t: dict, armory: Armory) -> tuple[dict, dict, list[str], str | None
     return army, spells, heroes, siege, missing
 
 
+def tune(t: dict, a: Analysis, armory: Armory, army: dict, spells: dict) -> tuple[dict, dict, list[str]]:
+    """Make the preset specific to this base: Freeze count follows the Infernos/Scattershots, Poison follows a
+    hard-to-lure Clan Castle, compact bases get a bigger core and fewer fillers. Always within camp/spell space."""
+    notes: list[str] = []
+    if armory.fixed_army is not None:
+        return army, spells, notes
+    spells = dict(spells)
+    sp = gamedata.spells()
+    cap = armory.capacity_spells
+
+    def swap(src: str, dst: str) -> bool:
+        """Trade one spell of `src` for one of `dst` if we own it and it still fits the spell space."""
+        if spells.get(src, 0) < 1 or dst not in armory.spells:
+            return False
+        if spell_housing({**spells, src: spells[src] - 1, dst: spells.get(dst, 0) + 1}) > cap:
+            return False
+        spells[src] -= 1
+        spells[dst] = spells.get(dst, 0) + 1
+        return True
+
+    freezers = a.strength.get("InfernoTower", 0) + a.strength.get("Scattershot", 0) + 0.6 * a.strength.get("EagleArtillery", 0)
+    if "Freeze Spell" in spells and "Freeze Spell" in armory.spells:
+        want = max(1, min(4, round(freezers * 0.9)))
+        have = spells["Freeze Spell"]
+        donor = next((s for s in ("Haste Spell", "Healing Spell", "Rage Spell") if spells.get(s, 0) > 1), None)
+        while have < want and donor and spells.get(donor, 0) > 1:
+            if spell_housing({**spells, donor: spells[donor] - 1, "Freeze Spell": have + 1}) > cap:
+                break
+            spells[donor] -= 1
+            have += 1
+            spells["Freeze Spell"] = have
+        while have > want and have > 1 and "Rage Spell" in armory.spells:
+            if spell_housing({**spells, "Freeze Spell": have - 1, "Rage Spell": spells.get("Rage Spell", 0) + 1}) > cap:
+                break
+            have -= 1
+            spells["Freeze Spell"] = have
+            spells["Rage Spell"] = spells.get("Rage Spell", 0) + 1
+        if have != spells.get("Freeze Spell"):
+            spells["Freeze Spell"] = have
+        if want != t["spells_ref"].get("Freeze Spell"):
+            notes.append(f"{spells['Freeze Spell']} Freeze for {freezers:.1f} Inferno/Scattershot-equivalents")
+    if a.cc_central and "Poison Spell" in armory.spells and not spells.get("Poison Spell") and "Poison Spell" in t["spells_ref"]:
+        if swap("Haste Spell", "Poison Spell") or swap("Healing Spell", "Poison Spell"):
+            notes.append("Poison added: the Clan Castle is central")
+    spells = {k: v for k, v in spells.items() if v > 0}
+
+    # compact base: fewer fillers, more of the core units (up to ~15% of camp space)
+    army = dict(army)
+    filler, core = t.get("filler"), [c for c in t["core"] if c in army]
+    compact = (a.features or {}).get("compact", 0)
+    if abs(compact) > 0.3 and filler in army and core:
+        move = int(armory.capacity_troops * 0.15 * min(1.0, abs(compact)))
+        if compact > 0:  # tight core: more punch
+            h_f = gamedata.troops()[filler]["housing"]
+            h_c = gamedata.troops()[core[0]]["housing"]
+            units = min(army[filler] - 1, move // h_f)
+            if units > 0:
+                army[filler] -= units
+                gain = (units * h_f) // h_c
+                army[core[0]] += gain
+                leftover = units * h_f - gain * h_c
+                army[filler] += leftover // h_f
+                notes.append(f"+{gain} {core[0]}: compact core")
+    return army, spells, notes
+
+
 def _availability(t: dict, armory: Armory, army: dict) -> float:
     ref = t["army_ref"]
     total = troop_housing(ref) or 1
@@ -143,14 +209,17 @@ def _label(key: str, pts: dict[str, Point], a: Analysis) -> str:
     p = pts.get(key)
     if p is None:
         return "the core"
-    if key == "first_target":
-        b = next((t for t in a.key_threats if t.x == p.x and t.y == p.y), None)
-        return f"{b.type if b else 'target'} ({p.x:.0f},{p.y:.0f})"
-    return f"{names.get(key, key)} ({p.x:.0f},{p.y:.0f})"
+    if key in ("funnel_left", "funnel_right"):
+        return f"the {'left' if key == 'funnel_left' else 'right'} corner, {landmark(a, p)}"
+    b = next((x for x in a.landmarks if abs(x["x"] - p.x) < 0.01 and abs(x["y"] - p.y) < 0.01), None)
+    if b:
+        return f"the {spoken(b)}"
+    return names.get(key, key)
 
 
 def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None = None) -> Scenario:
     army, spells, heroes, siege, missing = fit_army(t, armory)
+    army, spells, tune_notes = tune(t, a, armory, army, spells)
     avail = _availability(t, armory, army)
     lvl = _level_ratio(t, armory, army)
     aw = t["air_weight"]
@@ -195,6 +264,9 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
     if th_diff:
         z += 0.8 * th_diff
         reasons.append(f"{0.8 * th_diff:+.2f} attacker TH{armory.town_hall} vs defender TH{a.town_hall}")
+
+    for note in tune_notes:
+        reasons.append(f"  tuned: {note}")
 
     # counters weighted by the defenses' real levels (a low Scattershot hurts less than a maxed one)
     strength = a.strength or {k: float(v) for k, v in a.counts.items()}
@@ -262,6 +334,7 @@ def enemy_hero_strength(a: Analysis) -> float | None:
 def probabilities(z: float, mem: dict) -> tuple[float, float, float, str | None]:
     """One score, three thresholds: 1 star is far easier than 2, and 2 than 3; then blend real outcomes."""
     p1, p2, p3, note = _blend_memory(_sigmoid(z + 3.2), _sigmoid(z + 1.2), _sigmoid(z - 1.6), mem)
+    p3, p2, p1 = min(p3, 0.80), min(p2, 0.93), min(p1, 0.97)  # never promise certainty
     p2 = max(p2, p3)
     return max(p1, p2), p2, p3, note
 
@@ -274,7 +347,7 @@ def plan_geometry(t: dict, a: Analysis, spells: dict, entry_side: str):
     fmt = {k: _label(k, pts, a) for k in
            ("first_target", "cc", "core", "inferno", "scattershot", "eagle", "air_defense",
             "funnel_left", "funnel_right")}
-    fmt["entry"] = entry_side
+    fmt["entry"] = f"{entry_side} edge, {landmark(a, entry)}"
     phases = [Phase(t=ph["t"], text=ph["text"].format(**fmt)) for ph in t["phases"]]
     drops = []
     for sp in t["spell_plan"]:

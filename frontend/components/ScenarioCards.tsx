@@ -58,8 +58,9 @@ export default function ScenarioCards({ scenarios, selected, onSelect, runId }: 
               {s.style} · enter {s.entry_side}
             </span>
           </div>
+          <Bar label="1★" p={s.p1} tone="bg-zinc-400" />
+          <Bar label="2★" p={s.p2} tone="bg-sky-600" />
           <Bar label="3★" p={s.p3} tone="bg-emerald-500" />
-          <Bar label="2★+" p={s.p2} tone="bg-sky-600" />
           <div className="mt-2 flex flex-wrap gap-1 text-xs">
             {Object.entries(s.army).map(([k, n]) => <span key={k} className="rounded bg-zinc-800 px-1.5">{n}× {k}</span>)}
             {Object.entries(s.spells).map(([k, n]) => <span key={k} className="rounded bg-fuchsia-950 px-1.5">{n}× {k.replace(" Spell", "")}</span>)}

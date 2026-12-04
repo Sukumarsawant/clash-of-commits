@@ -78,8 +78,9 @@ export type Scenario = {
   spell_drops: SpellDrop[];
   phases: Phase[];
   availability: number;
-  p3: number;
+  p1: number;
   p2: number;
+  p3: number;
   reasons: string[];
   missing: string[];
   warnings: string[];
@@ -95,6 +96,7 @@ export type RunResult = {
   analysis: Analysis;
   scenarios: Scenario[];
   tokens: number;
+  framing?: { ok: boolean; warnings: string[]; zoom_fill: number | null } | null;
 };
 
 export type Inputs = { bases: string[]; layouts: string[]; profiles: string[]; armies: string[] };

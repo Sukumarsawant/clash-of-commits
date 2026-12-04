@@ -45,6 +45,13 @@ export default function Home() {
           setScenarios(e.data.scenarios as Scenario[]);
           setSelected(0);
         }
+        if (e.data?.scouting_completed && typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(e.content));
+        }
+        if (e.content.startsWith("Scouting started")) {
+          setEvents([e]);
+          setScenarios([]);
+        }
         if (e.content.startsWith("Paused")) setPaused(true);
         if (e.content === "Resumed.") setPaused(false);
       };
@@ -56,14 +63,14 @@ export default function Home() {
     };
   }, []);
 
-  const run = async (body: RunBody) => {
+  const run = async (body: RunBody, endpoint: "run" | "scout" = "run") => {
     setEvents([]);
     setResult(null);
     setScenarios([]);
     setError("");
     setRunning(true);
     try {
-      const r = await postJson<RunResult>("/run", body);
+      const r = await postJson<RunResult>(`/${endpoint}`, body);
       setResult(r);
       setLayout(r.layout);
       setAnalysis(r.analysis);
@@ -100,6 +107,7 @@ export default function Home() {
             <div className={`rounded border p-3 text-sm ${result.approved ? "border-emerald-700 bg-emerald-950/40" : "border-red-700 bg-red-950/40"}`}>
               <div className="mb-1 text-xs uppercase text-zinc-400">Briefing · run #{result.run_id} · {result.rounds} critic round(s)</div>
               {result.briefing}
+              {result.framing?.warnings?.map((w, i) => <div key={i} className="mt-1 text-amber-400">⚠ {w}</div>)}
             </div>
           )}
           <div className="flex items-center gap-3 text-xs text-zinc-400">

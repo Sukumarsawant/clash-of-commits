@@ -15,6 +15,7 @@ class Ctx:
     rounds: int = 3
     stats_fn: Callable[[str, int], dict] | None = None
     notes: list[str] = field(default_factory=list)
+    cancelled: Callable[[], bool] = lambda: False
     fetch_player: Callable[[str], dict] | None = None  # official API, for identifying the enemy
     deadline: float = field(default_factory=lambda: time.time() + 10_000)
 
@@ -27,6 +28,8 @@ class Ctx:
     def ask(self, agent: str, prompt: str, system: str) -> dict | None:
         """LLM call that never breaks the run: on failure we log and fall back to deterministic output."""
         if self.llm is None:
+            return None
+        if self.cancelled():
             return None
         left = self.deadline - time.time()
         if left < 15:  # not enough time left for an optional call: keep the run fast

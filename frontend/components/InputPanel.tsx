@@ -6,7 +6,7 @@ import type { Inputs, Status } from "@/lib/types";
 
 export type RunBody = Record<string, unknown>;
 
-type Props = { running: boolean; onRun: (body: RunBody) => void; paused: boolean; onPause: () => void; onResume: () => void };
+type Props = { running: boolean; onRun: (body: RunBody, endpoint?: "run" | "scout") => void; paused: boolean; onPause: () => void; onResume: () => void };
 
 const sel = "w-full rounded bg-zinc-800 px-2 py-1 text-sm";
 
@@ -28,7 +28,9 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
     api<Inputs>("/inputs").then(setInputs).catch((e) => setErr(String(e)));
     api<Status>("/status").then(setStatus).catch(() => setStatus(null));
   };
-  useEffect(refresh, []);
+  useEffect(() => {
+    refresh();
+  }, []);
 
   const upload = async (f: File) => {
     const fd = new FormData();
@@ -44,19 +46,19 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
     }
   };
 
-  const submit = () => {
+  const submit = (endpoint: "run" | "scout" = "run") => {
     setErr("");
     const cut = base.indexOf(":");
     const kind = base.slice(0, cut);
     const name = base.slice(cut + 1);
     const body: RunBody = { rules: rules.split("\n").map((r) => r.trim()).filter(Boolean) };
-    body[kind === "image" ? "image_file" : "layout_file"] = name;
+    if (endpoint === "run") body[kind === "image" ? "image_file" : "layout_file"] = name;
     if (atkMode === "file") body.attacker_file = atkFile;
     if (atkMode === "tag") body.attacker_tag = atkTag;
     if (atkMode === "army") body.custom_army_file = armyFile;
     if (defMode === "file") body.defender_file = defFile;
     if (defMode === "tag") body.defender_tag = defTag;
-    onRun(body);
+    onRun(body, endpoint);
   };
 
   return (
@@ -127,7 +129,7 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
       </div>
 
       <div className="flex gap-2">
-        <button onClick={submit} disabled={running}
+        <button onClick={() => submit("run")} disabled={running}
           className="flex-1 rounded bg-amber-600 px-3 py-2 font-semibold text-black disabled:opacity-50">
           {running ? "War room running…" : "Plan the attack"}
         </button>
@@ -135,6 +137,11 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
           ? <button onClick={onResume} className="rounded bg-emerald-700 px-3">Resume</button>
           : <button onClick={onPause} className="rounded bg-zinc-700 px-3">Pause</button>)}
       </div>
+      <button onClick={() => submit("scout")} disabled={running || !status?.gemini}
+        title={status?.gemini ? "Screenshot LDPlayer now and plan" : "needs GEMINI_API_KEY"}
+        className="w-full rounded bg-red-700 px-3 py-2 font-semibold disabled:opacity-50">
+        📷 Scout from emulator (LDPlayer)
+      </button>
       {err && <div className="text-xs text-red-400">{err}</div>}
     </div>
   );

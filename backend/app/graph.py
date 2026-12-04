@@ -8,7 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app import agents
 from app.agents.base import Ctx
-from app.guardrails import Control
+from app.guardrails import Control, RunCancelled
 
 
 class State(TypedDict, total=False):
@@ -37,10 +37,14 @@ class State(TypedDict, total=False):
 def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
     def wrap(name, fn):
         def node(state: State) -> dict:
+            if control is not None and control.cancelled:
+                raise RunCancelled()
             if control is not None and control.paused:
                 ctx.say("System", "system", f"Paused by human before {name}. Press Resume to continue.")
                 control.wait()
                 ctx.say("System", "system", "Resumed.")
+                if control.cancelled:
+                    raise RunCancelled()
             if delay:
                 time.sleep(delay)
             return fn(state, ctx)

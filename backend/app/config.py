@@ -29,6 +29,7 @@ USE_LLM =os.getenv("USE_LLM", "1") == "1"
 RUN_TOKEN_BUDGET = int(os.getenv("RUN_TOKEN_BUDGET", "60000"))
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "45"))                # seconds per text call
 LLM_VISION_TIMEOUT = float(os.getenv("LLM_VISION_TIMEOUT", "90"))  # seconds per screenshot call
+CRITIC_LLM = os.getenv("CRITIC_LLM", "0") == "1"                   # extra AI review: slower, off by default
 RUN_TIME_LIMIT = float(os.getenv("RUN_TIME_LIMIT", "150"))         # whole scout; optional LLM calls skipped near it
 
 # Emulator capture (read-only screenshots of LDPlayer 9)

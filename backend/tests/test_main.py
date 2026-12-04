@@ -79,3 +79,26 @@ def test_upload_lands_in_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
     r = client().post("/upload", files={"file": ("my base!.png", b"\x89PNG", "image/png")})
     assert r.json()["name"] == "my_base_.png" and (tmp_path / "bases" / "my_base_.png").exists()
+
+
+def test_cancel_stops_a_running_scout_and_next_run_works(monkeypatch):
+    import threading
+    import time
+    from app import config
+    monkeypatch.setattr(config, "STEP_DELAY", 2.0)  # slow agents so there is something to cancel
+    c = client()
+    out = {}
+
+    def go():
+        out["r"] = c.post("/run", json=BODY)
+
+    t = threading.Thread(target=go)
+    t.start()
+    time.sleep(1.0)
+    t0 = time.time()
+    assert c.post("/cancel").json() == {"cancelled": True}
+    t.join(5)
+    assert not t.is_alive() and out["r"].status_code == 409 and time.time() - t0 < 3
+    monkeypatch.setattr(config, "STEP_DELAY", 0)
+    time.sleep(2.5)  # let the orphaned thread reach its checkpoint
+    assert c.post("/run", json=BODY).status_code == 200
