@@ -1,4 +1,5 @@
-"""LangGraph battle pipeline: Scout -> Tactician -> Critic -(reject)-> Tactician ... -> Reviewer."""
+"""LangGraph battle pipeline:
+Scout -> Scout Critic -(poor screenshot reading, once)-> Scout ... -> Tactician -> Critic -(reject)-> Tactician ... -> Reviewer."""
 from __future__ import annotations
 
 import time
@@ -27,6 +28,13 @@ class State(TypedDict, total=False):
     enemy: dict | None    # defender facts from the official API
     roster: dict | None   # current war enemy roster (to identify the scouted enemy)
     pre_notes: list[str]  # messages from input resolution, shown by the Scout
+    scout_report: Any     # ScoutReport from the Scout Critic
+    rescout_hint: str | None  # Scout Critic -> Scout: what to look for on a second look
+    rescouts: int
+    rescouted: bool
+    rescout_raw: dict | None
+    first_reading: Any    # BaseLayout of the first look, while a second look is judged
+    pool: list            # tactic definitions scored this run: presets + armies composed for this base
     round: int
     approved: bool
     done: bool
@@ -50,14 +58,18 @@ def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
             return fn(state, ctx)
         return node
 
+    def after_scout_critic(state: State) -> str:
+        return "scout" if state.get("rescout_hint") else "tactician"
+
     def after_critic(state: State) -> str:
         return "reviewer" if state.get("done") or state.get("approved") else "tactician"
 
     g = StateGraph(State)
-    for name in ("scout", "tactician", "critic", "reviewer"):
+    for name in ("scout", "scout_critic", "tactician", "critic", "reviewer"):
         g.add_node(name, wrap(name, getattr(agents, name).run))
     g.add_edge(START, "scout")
-    g.add_edge("scout", "tactician")
+    g.add_edge("scout", "scout_critic")
+    g.add_conditional_edges("scout_critic", after_scout_critic, {"scout": "scout", "tactician": "tactician"})
     g.add_edge("tactician", "critic")
     g.add_conditional_edges("critic", after_critic, {"tactician": "tactician", "reviewer": "reviewer"})
     g.add_edge("reviewer", END)

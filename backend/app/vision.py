@@ -60,6 +60,9 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
                            fallback_th: int | None = None, iso_ratio: float | None = None) -> BaseLayout:
     iso = iso_ratio or config.ISO_RATIO
     dets = []
+    inner = resp.get("buildings")
+    if isinstance(inner, list) and len(inner) == 1 and isinstance(inner[0], dict) and "buildings" in inner[0]:
+        resp = inner[0]  # an earlier (cached) reply wrapped in a list
     for b in resp.get("buildings", []):
         if isinstance(b, list) and len(b) >= 5:  # compact form: [type, ymin, xmin, ymax, xmax, level?, conf?]
             b = {"type": b[0], "box_2d": b[1:5], "level": b[5] if len(b) > 5 else None,
@@ -147,25 +150,37 @@ def read_base(image: bytes, mime: str, llm, *, name: str, fallback_th: int | Non
 
 
 def read_base_full(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None,
-                   context: str = "") -> tuple[BaseLayout, dict]:
+                   context: str = "", use_cache: bool = True) -> tuple[BaseLayout, dict]:
     """Layout + what Gemini read about the enemy ({"enemy_name", "map_position"}).
-    The same screenshot (same bytes) is read only once: replies are cached in data/cache/vision."""
+    The same screenshot (same bytes) is read only once: replies are cached in data/cache/vision.
+    use_cache=False forces a fresh look (the Scout Critic's re-scout with hints); the new reply is cached
+    only if the Scout Critic keeps it (see `remember`)."""
     import hashlib
     import json as _json
     key = hashlib.sha256(image).hexdigest()[:24]
     cache = config.CACHE_DIR / "vision" / f"{key}.json"
-    was_cached = cache.exists()
+    was_cached = use_cache and cache.exists()
     if was_cached:
         resp = _json.loads(cache.read_text(encoding="utf-8"))
     else:
         small, small_mime = shrink(image)
         resp = llm.json(_prompt(context), image=small, mime=small_mime, vision=True)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(_json.dumps(resp), encoding="utf-8")
+        if use_cache:
+            remember(image, resp)
     w, h = image_size(image)
     layout = layout_from_detections(resp, w, h, name=name, fallback_th=fallback_th)
     layout.image = name
     mp = resp.get("map_position")
     meta = {"enemy_name": resp.get("enemy_name") if isinstance(resp.get("enemy_name"), str) else None,
-            "map_position": int(mp) if isinstance(mp, (int, float)) else None, "cached": was_cached}
+            "map_position": int(mp) if isinstance(mp, (int, float)) else None, "cached": was_cached,
+            "raw": resp}
     return layout, meta
+
+
+def remember(image: bytes, resp: dict) -> None:
+    """Cache a vision reply for this screenshot (the next scout of the same image reuses it)."""
+    import hashlib
+    import json as _json
+    cache = config.CACHE_DIR / "vision" / f"{hashlib.sha256(image).hexdigest()[:24]}.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(_json.dumps(resp), encoding="utf-8")

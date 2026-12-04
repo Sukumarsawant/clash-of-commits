@@ -1,5 +1,9 @@
 """Turn (base analysis, attacker armory, past outcomes) into ranked attack scenarios.
 
+Candidates are the famous presets in data/tactics/tactics.json plus armies composed for THIS base by
+`composer.compose` (best-fitting owned troops vs these defenses). All of them are scored by the same model;
+the troop-matchup term (composer.army_fit) is what lets a tailored army beat a famous one, and vice versa.
+
 The win estimate is a hand-tuned logistic model, not a trained one: every term is listed
 in `reasons` so the user and the Critic can see why. Real outcomes recorded in the DB
 are blended in (see `_blend_memory`), so the estimate improves as the team plays.
@@ -9,7 +13,7 @@ from __future__ import annotations
 import math
 from typing import Callable
 
-from app import gamedata
+from app import composer, gamedata, scout_check
 from app.analysis import AIR_BIAS_REF, entry_geometry, landmark, path_exposure, spoken
 from app.army import spell_housing, troop_housing
 from app.schemas import Analysis, Armory, Phase, Point, Scenario, SpellDrop
@@ -217,7 +221,9 @@ def _label(key: str, pts: dict[str, Point], a: Analysis) -> str:
     return names.get(key, key)
 
 
-def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None = None) -> Scenario:
+def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None = None,
+                 fits: dict | None = None) -> Scenario:
+    fits = fits if fits is not None else composer.troop_fits(a, armory)
     army, spells, heroes, siege, missing = fit_army(t, armory)
     army, spells, tune_notes = tune(t, a, armory, army, spells)
     avail = _availability(t, armory, army)
@@ -233,7 +239,19 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
 
     reasons: list[str] = []
     z = 0.4 + t["base_strength"]
-    reasons.append(f"{t['base_strength']:+.2f} baseline strength of {t['name']}")
+    if t.get("custom"):
+        reasons.append(f"{t['base_strength']:+.2f} army composed for this base (no preset bonus)")
+        reasons += [f"  composed: {n}" for n in t.get("compose_notes", [])[:6]]
+    else:
+        reasons.append(f"{t['base_strength']:+.2f} baseline strength of {t['name']} (proven preset)")
+
+    # how well these exact troops match these exact defenses (levels, splash, anti-tank, sweepers, shape)
+    mfit, mparts = composer.army_fit(army, fits)
+    rel = mfit - composer.baseline_fit(fits)
+    if abs(rel) >= 0.02:
+        z += 0.8 * rel
+        reasons.append(f"{0.8 * rel:+.2f} troop matchup vs this base's defenses, compared with your other troops: "
+                       + ", ".join(mparts))
 
     bias = a.air_share - AIR_BIAS_REF          # >0: base leans anti-air
     threat_term = -8 * (2 * aw - 1) * bias     # air attacks lose on anti-air bases, ground ones gain
@@ -302,6 +320,12 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
         z += e_term
         reasons.append(f"{e_term:+.2f} enemy heroes at {hs:.0%} of max (API)")
 
+    # scouting gaps: key defenses a base of this TH has but the screenshot didn't show, on this plan's path
+    gap, gap_names = scout_check.unseen_pressure(a.scout_report, kind)
+    if gap:
+        z -= 0.8 * gap
+        reasons.append(f"{-0.8 * gap:+.2f} not seen when scouting but probably there: {', '.join(gap_names)}")
+
     if avail < 1:
         z -= 3 * (1 - avail)
         reasons.append(f"{-3 * (1 - avail):+.2f} only {avail:.0%} of the tactic's army is available")
@@ -323,6 +347,8 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
         entry_side=entry_side, entry_point=entry, funnel=funnel, spell_drops=drops, phases=phases,
         availability=avail, p1=round(p1, 3), p2=round(p2, 3), p3=round(p3, 3),
         reasons=reasons, missing=missing, warnings=warnings, memory=mem or None, z=round(z, 3),
+        custom=bool(t.get("custom")), core=list(t["core"]), heroes_required=list(t["heroes_required"]),
+        matchup={n: fits[n].base_fit for n in army if n in fits},
     )
 
 
@@ -364,21 +390,36 @@ def plan_geometry(t: dict, a: Analysis, spells: dict, entry_side: str):
     return entry, funnel, phases, drops, warnings
 
 
+def find(tactic_id: str, custom: list[dict] | dict | None = None) -> dict | None:
+    """A preset by id, or one of this run's composed tactics."""
+    if isinstance(custom, dict):
+        custom = list(custom.values())
+    return next((t for t in custom or [] if t["id"] == tactic_id), None) or gamedata.tactic(tactic_id)
+
+
+def candidates(a: Analysis, armory: Armory, fits: dict | None = None) -> list[dict]:
+    """Every tactic worth scoring: the famous presets plus armies composed for this base."""
+    return gamedata.tactics() + composer.compose(a, armory, fits)
+
+
 def rank(a: Analysis, armory: Armory, stats_fn: StatsFn | None = None,
-         excluded: set[str] | frozenset = frozenset(), top: int = 3) -> list[Scenario]:
+         excluded: set[str] | frozenset = frozenset(), top: int = 3,
+         pool: list[dict] | None = None, styles: set[str] | frozenset = frozenset()) -> list[Scenario]:
+    fits = composer.troop_fits(a, armory)
+    pool = pool if pool is not None else candidates(a, armory, fits)
     out = []
-    for t in gamedata.tactics():
-        if t["id"] in excluded:
+    for t in pool:
+        if t["id"] in excluded or t["style"] in styles:
             continue
         if armory.fixed_army is None and armory.town_hall < t["min_th"]:
             continue
-        sc = score_tactic(t, a, armory, stats_fn)
+        sc = score_tactic(t, a, armory, stats_fn, fits)
         if sc.availability < 0.6:
             continue
         out.append(sc)
     out.sort(key=lambda s: (s.p3, s.p2), reverse=True)
     # diversity: at most one tactic per family (e.g. one Queen Charge) in the shortlist
-    fam = {t["id"]: t.get("family", t["id"]) for t in gamedata.tactics()}
+    fam = {t["id"]: t.get("family", t["id"]) for t in pool}
     picked, seen = [], set()
     for s in out:
         if fam[s.id] not in seen:

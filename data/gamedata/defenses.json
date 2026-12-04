@@ -1,7 +1,7 @@
 {
-  "_note": "APPROXIMATE planning values, not exact game stats. range = [min, max] in tiles from the building centre; dps = rough damage per second at max_level (single target equivalent); max_level = approximate game max. Verify against the Clash of Clans wiki before tuning. Missing: TH17 buildings (e.g. Firespitter, Multi-Gear Tower, Inferno Artillery).",
+  "_note": "APPROXIMATE planning values, not exact game stats. anti_tank = damage ramps up or scales with target HP (melts big single units); splash = hurts swarms of small units; pushback = Air Sweeper. range = [min, max] in tiles from the building centre; dps = rough damage per second at max_level (single target equivalent); max_level = approximate game max. Verify against the Clash of Clans wiki before tuning. Missing: TH17 buildings (e.g. Firespitter, Multi-Gear Tower, Inferno Artillery).",
   "defenses": {
-    "TownHall":         {"footprint": 4, "range": [0, 7],    "targets": "both",   "dps": 120, "armed_from_th": 12, "aliases": ["th", "town hall", "townhall"]},
+    "TownHall":         {"footprint": 4, "max_level": 5, "range": [0, 7],    "targets": "both",   "dps": 120, "armed_from_th": 12, "aliases": ["th", "town hall", "townhall"]},
     "ClanCastle":       {"footprint": 3, "max_level": 12, "range": [0, 12],   "targets": "both",   "dps": 150, "cc": true, "key": true, "aliases": ["cc", "clan castle"]},
     "Cannon":           {"footprint": 3, "max_level": 21, "range": [0, 9],    "targets": "ground", "dps": 170},
     "ArcherTower":      {"footprint": 3, "max_level": 21, "range": [0, 10],   "targets": "both",   "dps": 150, "aliases": ["archer tower"]},
@@ -14,10 +14,10 @@
     "HiddenTesla":      {"footprint": 2, "max_level": 15, "range": [0, 7],    "targets": "both",   "dps": 150, "aliases": ["hidden tesla", "tesla"]},
     "BombTower":        {"footprint": 3, "max_level": 11, "range": [0, 6],    "targets": "ground", "dps": 120, "splash": true, "aliases": ["bomb tower"]},
     "XBow":             {"footprint": 3, "max_level": 11, "range": [0, 11.5], "targets": "both",   "dps": 230, "aliases": ["x-bow", "xbow", "x bow", "crossbow"]},
-    "InfernoTower":     {"footprint": 2, "max_level": 10, "range": [0, 9],    "targets": "both",   "dps": 600, "key": true, "aliases": ["inferno tower", "inferno"]},
+    "InfernoTower":     {"footprint": 2, "max_level": 10, "range": [0, 9],    "targets": "both",   "dps": 600, "key": true, "anti_tank": true, "aliases": ["inferno tower", "inferno"]},
     "EagleArtillery":   {"footprint": 4, "max_level": 7, "range": [7, 50],   "targets": "ground", "dps": 150, "splash": true, "key": true, "aliases": ["eagle artillery", "eagle"]},
     "Scattershot":      {"footprint": 3, "max_level": 5, "range": [3, 10],   "targets": "both",   "dps": 200, "splash": true, "key": true, "aliases": ["scatter shot", "scatter"]},
-    "Monolith":         {"footprint": 3, "max_level": 3, "range": [0, 11],   "targets": "both",   "dps": 400, "key": true},
+    "Monolith":         {"footprint": 3, "max_level": 3, "range": [0, 11],   "targets": "both",   "dps": 400, "key": true, "anti_tank": true},
     "SpellTower":       {"footprint": 2, "max_level": 3, "range": [0, 6],    "targets": "both",   "dps": 0,   "aliases": ["spell tower"]},
     "BuilderHut":       {"footprint": 2, "max_level": 6, "range": [0, 7],    "targets": "both",   "dps": 80,  "armed_from_th": 14, "aliases": ["builder hut", "builders hut", "builder's hut"]}
   },

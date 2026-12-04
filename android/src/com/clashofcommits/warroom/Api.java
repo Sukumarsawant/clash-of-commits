@@ -23,10 +23,44 @@ final class Api {
         return c.getSharedPreferences("warroom", Context.MODE_PRIVATE);
     }
 
+    private static volatile String working;   // last address that answered /health
+
+    /** The backend address: the one that worked last time, else the first candidate that answers right now. */
     static String base(Context c) {
-        String u = prefs(c).getString("url", DEFAULT_URL).trim();
-        return u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
+        String w = working;
+        if (w != null) return w;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {  // no network on the UI thread
+            String saved0 = prefs(c).getString("url", DEFAULT_URL).trim();
+            return saved0.endsWith("/") ? saved0.substring(0, saved0.length() - 1) : saved0;
+        }
+        java.util.List<String> cand = new java.util.ArrayList<>();
+        String saved = prefs(c).getString("url", DEFAULT_URL).trim();
+        cand.add(saved.endsWith("/") ? saved.substring(0, saved.length() - 1) : saved);
+        cand.add("http://127.0.0.1:8000");     // adb reverse tunnel (adb reverse tcp:8000 tcp:8000)
+        cand.add("http://10.0.2.2:8000");      // classic emulator -> PC alias
+        for (String ip : HostIps.IPS) cand.add("http://" + ip + ":8000");
+        try {
+            android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
+            android.net.LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
+            if (lp != null) for (android.net.RouteInfo r : lp.getRoutes()) {
+                java.net.InetAddress g = r.getGateway();
+                if (g instanceof java.net.Inet4Address && !g.isAnyLocalAddress()) cand.add("http://" + g.getHostAddress() + ":8000");
+            }
+        } catch (Exception ignored) {}
+        for (String u : new java.util.LinkedHashSet<>(cand)) {
+            try {
+                if ("ok".equals(get(u + "/health", 1500).optString("status"))) {
+                    working = u;
+                    prefs(c).edit().putString("url", u).apply();
+                    return u;
+                }
+            } catch (Exception ignored) {}
+        }
+        return cand.get(0);  // nothing answered: the caller reports the connection error for this address
     }
+
+    /** Forget the cached address (the network changed): the next base() call searches again. */
+    static void forgetBackend() { working = null; }
 
     static JSONObject get(String url, int timeoutMs) throws Exception {
         return call("GET", url, null, timeoutMs);
@@ -58,7 +92,13 @@ final class Api {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
         }
-        int code = con.getResponseCode();
+        int code;
+        try {
+            code = con.getResponseCode();
+        } catch (java.io.IOException e) {
+            forgetBackend();
+            throw e;
+        }
         InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream();
         String text = read(in);
         con.disconnect();

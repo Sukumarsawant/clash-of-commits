@@ -9,7 +9,9 @@ from app.schemas import Issue
 SYSTEM = (
     "You are the Critic in a Clash of Clans attack-planning team. Check each plan for concrete problems: "
     "troops walking into trap-heavy gaps or kill zones without a Freeze, a funnel that will collapse, "
-    "spells aimed at the wrong place, and anything that breaks the player's rules. "
+    "spells aimed at the wrong place, troops that these defenses counter (see troop_fit: negative = countered), "
+    "key troops the attacker has at low level, and anything that breaks the player's rules. Famous presets and "
+    "base-tailored armies are judged the same way. "
     "Only use severity 'block' for a specific, serious problem; otherwise 'warn'. At most 3 issues. JSON only."
 )
 
@@ -32,8 +34,13 @@ def run(state: dict, ctx) -> dict:
         "player_rules": rules, "rules_needing_judgement": free_rules,
         "base": {"town_hall": a.town_hall, "anti_air_share": a.air_share, "cc_central": a.cc_central,
                  "key_threats": [{"type": t.type, "level": t.level, "x": t.x, "y": t.y} for t in a.key_threats],
-                 "enemy_api": a.enemy},
-        "plans": [{"id": s.id, "name": s.name, "entry_side": s.entry_side, "army": s.army, "spells": s.spells,
+                 "enemy_api": a.enemy,
+                 "scouting": ({"confidence": a.scout_report.confidence, "unseen": a.scout_report.missing}
+                              if a.scout_report else None)},
+        "attacker_levels": {n: f"{u.level}/{u.max_level}" for n, u in armory.troops.items()
+                            if u.level and u.max_level and any(n in s.army for s in scenarios)},
+        "plans": [{"id": s.id, "name": s.name, "tailored": s.custom, "entry_side": s.entry_side, "army": s.army,
+                   "spells": s.spells, "siege": s.siege, "troop_fit": s.matchup,
                    "spell_drops": [d.model_dump() for d in s.spell_drops], "warnings": s.warnings}
                   for s in scenarios],
         "already_found": [i.model_dump() for i in issues],

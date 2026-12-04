@@ -280,13 +280,25 @@ class Overlay:
             self.write(f"Enemy: {en.get('name')} {en.get('tag')} · TH{en.get('town_hall')} · {heroes} (API)")
         for w in (r.get("framing") or {}).get("warnings", []):
             self.write("⚠ " + w)
+        rep = r["analysis"].get("scout_report")
+        if rep:  # Scout Critic: how much of the base we trust
+            line = f"Scouting confidence {rep['confidence']:.0%}"
+            if rep.get("rescouted"):
+                line += " (after a second look)"
+            if rep.get("missing") and not rep.get("trusted_source"):
+                line += " · not seen: " + ", ".join(f"{n}× {k}" for k, n in rep["missing"].items())
+            self.write(line)
         if not r["scenarios"]:
             self.write("\nNo approved plan. " + r.get("briefing", ""))
         for i, s in enumerate(r["scenarios"]):
-            self.write(f"\n{i + 1}. {s['name']}  (enter {s['entry_side']})")
+            kind = "built for this base" if s.get("custom") else "proven preset"
+            self.write(f"\n{i + 1}. {s['name']}  [{kind}]  (enter {s['entry_side']})")
             self.write(f"   1★ {s['p1']:.0%}   2★ {s['p2']:.0%}   3★ {s['p3']:.0%}")
             if s.get("notes"):
                 self.write("   Why this base: " + s["notes"])
+            if s.get("matchup"):  # + suits these defenses, - countered by them
+                self.write("   Vs this base: " + ", ".join(
+                    f"{k} {f:+.1f}" for k, f in sorted(s["matchup"].items(), key=lambda kv: -kv[1])))
             self.write("   Train: " + ", ".join(f"{n}× {k}" for k, n in s["army"].items()))
             self.write("   Spells: " + ", ".join(f"{n}× {k.replace(' Spell', '')}" for k, n in s["spells"].items())
                        + (f" · Siege: {s['siege']}" if s.get("siege") else ""))

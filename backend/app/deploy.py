@@ -33,7 +33,8 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
     core = a.core
     entry = sc.entry_point
     fl, fr = (_out(sc.funnel[0], core), _out(sc.funnel[1], core)) if len(sc.funnel) == 2 else (entry, entry)
-    qc = sc.id.startswith("qc_")
+    # Queen charge / Queen walk: a preset QC, or a tailored plan built around Queen + Healers
+    qc = sc.id.startswith("qc_") or ("Archer Queen" in sc.heroes_required and "Healer" in sc.army)
     steps: list[DeployStep] = []
 
     edge = f"{sc.entry_side} edge"
@@ -85,7 +86,11 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
             add(d.t, "spell", d.spell, 1, Point(x=d.x, y=d.y), d.why)
     for spell, n in sc.spells.items():  # spells without a planned target: keep for the core
         add(110, "spell", spell, n - used.get(spell, 0), core, "spare: use on the core / where troops stall")
-    return sorted(steps, key=lambda s: (s.t, s.kind != "troop"))
+    steps.sort(key=lambda s: (s.t, s.kind != "troop"))
+    t0 = steps[0].t if steps else 0  # times are "seconds after your first drop": the first drop is at 0
+    for s in steps:
+        s.t -= t0
+    return steps
 
 
 def with_screen(steps: list[DeployStep], layout: BaseLayout) -> list[dict]:

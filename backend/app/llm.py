@@ -37,6 +37,8 @@ def normalize(data, vision: bool = False) -> dict:
     if isinstance(data, dict):
         return data
     if isinstance(data, list):
+        if len(data) == 1 and isinstance(data[0], dict) and "buildings" in data[0]:
+            return data[0]  # the whole answer wrapped in a one-item list
         if vision:
             return {"buildings": [b for b in data if isinstance(b, (dict, list))]}
         if len(data) == 1 and isinstance(data[0], dict):

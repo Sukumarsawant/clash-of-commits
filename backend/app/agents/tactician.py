@@ -1,7 +1,9 @@
 """Battle Tactician / Strategist.
 
-1. The engine scores every preloaded tactic against THIS base (levels, positions, ranges, path heat,
-   enemy heroes) and this army, and proposes a shortlist with 1/2/3-star chances.
+1. The engine rates every owned troop against THIS base's defenses (composer.troop_fits: levels, ranges,
+   splash / anti-tank / pushback, base shape, the attacker's troop levels from the API), composes armies around
+   the best fits, and scores them together with the famous presets (one model for both). It proposes a
+   shortlist with 1/2/3-star chances.
 2. Gemini (round 0 only, to stay fast) acts as strategist: for each shortlisted tactic it picks the entry
    side, aims spells at specific enemy buildings (by index), writes base-specific steps and may nudge the
    estimate. Everything it returns is validated against the real layout before it is used; later
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-from app import gamedata, tactics
+from app import composer, gamedata, tactics
 from app.schemas import SIDES, Phase, SpellDrop
 
 SHORTLIST = 4
@@ -20,7 +22,8 @@ SYSTEM = (
     "You are the attack strategist of a Clash of Clans war-planning team. You get the scouted enemy base "
     "(every building with index, type, level, tile position, range and what it targets), per-side threat, "
     "the enemy's heroes from the official API, the attacker's exact army, and candidate tactics scored by an "
-    "engine. Personalise each candidate to THIS base: choose the entry side, aim each spell at a specific "
+    "engine. Candidates are famous presets or armies the engine composed for this base from troop_matchups "
+    "(how each owned troop fares against these exact defenses). Personalise each candidate to THIS base: choose the entry side, aim each spell at a specific "
     "building index, and write short timed steps that name the actual buildings (e.g. 'Freeze the level-8 "
     "Inferno at (24,12)'). Keep the engine's order unless the base gives a concrete reason; never favour a "
     "tactic just because it is popular. confidence_shift is in [-0.5, 0.5] (logit units) and needs a reason "
@@ -28,13 +31,17 @@ SYSTEM = (
 )
 
 
-def _buildings(layout) -> list[dict]:
-    table = gamedata.defenses()
+def _buildings(layout, a) -> list[dict]:
+    intel = {d.i: d for d in a.defenses}
     out = []
     for i, d in enumerate(layout.defenses):
-        info = table.get(d.type, {})
-        out.append({"i": i, "type": d.type, "level": d.level, "x": d.x, "y": d.y,
-                    "targets": info.get("targets"), "range": info.get("range")})
+        row = {"i": i, "type": d.type, "level": d.level, "x": d.x, "y": d.y}
+        if (k := intel.get(i)) is not None:
+            row.update({"level": k.level, "level_estimated": k.level_source == "estimated", "targets": k.targets,
+                        "range": [k.range_min, k.range_max], "dps": k.dps, "side": k.side,
+                        "profile": [p for p, on in (("splash", k.splash), ("anti_tank", k.anti_tank),
+                                                    ("pushback", k.pushback)) if on]})
+        out.append(row)
     return out
 
 
@@ -47,14 +54,18 @@ def _army(armory) -> dict:
             "fixed_army": armory.fixed_army}
 
 
-def _prompt(state, scenarios, issues) -> str:
+def _prompt(state, scenarios, issues, fits) -> str:
     a, layout = state["analysis"], state["layout"]
+    rep = a.scout_report
     return json.dumps({
         "enemy_api": a.enemy,
         "base": {"town_hall": a.town_hall, "air_bias": a.air_share, "weakest_side": a.weakest_side,
                  "side_threat_dps": a.sides, "core": a.core.model_dump(),
                  "clan_castle": a.cc.model_dump() if a.cc else None, "cc_central": a.cc_central,
-                 "buildings": _buildings(layout)},
+                 "buildings": _buildings(layout, a)},
+        "scouting": {"confidence": rep.confidence, "unseen": rep.missing} if rep else None,
+        "troop_matchups": {f.name: {"score": f.score, "why": f.why[:3]}
+                           for f in sorted(fits.values(), key=lambda f: -f.score)[:12]},
         "attacker": _army(state["armory"]),
         "candidates": [{"tactic_id": s.id, "name": s.name, "style": s.style, "engine_entry_side": s.entry_side,
                         "army": s.army, "spells": s.spells, "siege": s.siege, "heroes": s.heroes,
@@ -77,14 +88,16 @@ def _apply_composition(sc, plan: dict, state) -> bool:
     arm = state["armory"]
     if arm.fixed_army is not None:  # custom army is used exactly as given
         return False
-    t = gamedata.tactic(sc.id)
+    t = tactics.find(sc.id, state.get("pool"))
     changed = False
     troops, tt = plan.get("army"), gamedata.troops()
     if isinstance(troops, dict) and troops:
-        new = {n: int(c) for n, c in troops.items() if n in arm.troops and isinstance(c, (int, float)) and int(c) > 0}
+        new = {n: int(c) for n, c in troops.items()
+               if n in arm.troops and isinstance(c, (int, float)) and not isinstance(c, bool) and int(c) > 0}
         if new and t and all(c in new for c in t["core"]) and                 tactics.troop_housing(new) <= arm.capacity_troops and tactics.troop_housing(new) >= 0.8 * arm.capacity_troops:
             if new != sc.army:
                 sc.army, sc.housing, changed = new, tactics.troop_housing(new), True
+                sc.matchup = {n: f for n, f in state.get("fit_scores", {}).items() if n in new} or sc.matchup
     spells = plan.get("spells")
     if isinstance(spells, dict) and spells:
         new = {n: int(c) for n, c in spells.items() if n in arm.spells and isinstance(c, (int, float)) and int(c) > 0}
@@ -97,7 +110,7 @@ def _apply_composition(sc, plan: dict, state) -> bool:
 def apply_strategy(sc, plan: dict, state) -> bool:
     """Validate one strategist plan against the real base/army and apply it. Returns True if used."""
     layout, a = state["layout"], state["analysis"]
-    t = gamedata.tactic(sc.id)
+    t = tactics.find(sc.id, state.get("pool"))
     used = False
     side = plan.get("entry_side")
     if side in SIDES and side != sc.entry_side and t:
@@ -143,16 +156,35 @@ def run(state: dict, ctx) -> dict:
     rnd = state.get("round", 0)
     excluded = set(state.get("excluded", []))
     styles = set(state.get("excluded_styles", []))
-    excluded |= {t["id"] for t in gamedata.tactics() if t["style"] in styles}
-    scenarios = tactics.rank(a, state["armory"], ctx.stats_fn, excluded, top=SHORTLIST)
+    armory = state["armory"]
+    fits = composer.troop_fits(a, armory)
+    state["fit_scores"] = {n: f.base_fit for n, f in fits.items()}  # local: used by apply_strategy below
+    pool = state.get("pool")
+    if pool is None:  # presets + armies composed for this base, once per run
+        pool = tactics.candidates(a, armory, fits)
+        state["pool"] = pool
+        if rnd == 0 and fits:
+            ranked = sorted(fits.values(), key=lambda f: -f.score)
+            best = [f for f in ranked if f.role == "main"][:3]
+            worst = [f for f in reversed(ranked) if f.role == "main" and f.base_fit < 0][:2]
+            txt = "Troop matchups vs this base: best " + " | ".join(f.summary() for f in best)
+            if worst:
+                txt += ". Countered here: " + " | ".join(f"{f.name} {f.base_fit:+.2f} ({f.why[0]})" for f in worst)
+            custom = [t for t in pool if t.get("custom")]
+            if custom:
+                txt += ". Composed for this base: " + "; ".join(
+                    f"{t['name']} ({', '.join(f'{n}x {u}' for u, n in t['army_ref'].items())})" for t in custom)
+            ctx.say("Tactician", "thought", txt + ".",
+                    data={"matchups": {f.name: {"score": f.score, "base_fit": f.base_fit, "why": f.why} for f in ranked}})
+    scenarios = tactics.rank(a, armory, ctx.stats_fn, excluded, top=SHORTLIST, pool=pool, styles=styles)
     if not scenarios:
-        ctx.say("Tactician", "proposal", "No tactic in the library fits this army and these rules.", round=rnd)
-        return {"scenarios": []}
+        ctx.say("Tactician", "proposal", "No tactic fits this army and these rules.", round=rnd)
+        return {"scenarios": [], "pool": pool}
 
     strategy: dict = dict(state.get("strategy") or {})
     if rnd == 0:  # one Gemini call per scout; later rounds reuse it
         ctx.say("Tactician", "thought", f"Shortlist: {', '.join(s.name for s in scenarios)}. Personalising to this base…")
-        reply = ctx.ask("Tactician", _prompt(state, scenarios, state.get("issues", [])), SYSTEM)
+        reply = ctx.ask("Tactician", _prompt(state, scenarios, state.get("issues", []), fits), SYSTEM)
         if reply:
             for p in reply.get("plans") or []:
                 if isinstance(p, dict) and isinstance(p.get("tactic_id"), str):
@@ -174,5 +206,5 @@ def run(state: dict, ctx) -> dict:
         why += f" Skipping all {'/'.join(sorted(styles))} attacks."
     ctx.say("Tactician", "proposal", f"{head}: " + "; ".join(lines) + why, round=rnd,
             data={"scenarios": [s.model_dump() for s in scenarios]})
-    return {"scenarios": scenarios, "strategy": strategy}
+    return {"scenarios": scenarios, "strategy": strategy, "pool": pool}
 

@@ -21,7 +21,7 @@ def run(inp, llm=None):
 def test_deterministic_run_approves_and_saves():
     final, events = run(inputs())
     agents = list(dict.fromkeys(e.agent for e in events))  # order of first appearance
-    assert agents == ["System", "Scout", "Tactician", "Critic", "Reviewer"] and events[-2].agent == "Reviewer"
+    assert agents == ["System", "Scout", "Scout Critic", "Tactician", "Critic", "Reviewer"] and events[-2].agent == "Reviewer"
     assert final["approved"] and final["scenarios"][0].style == "air"
     assert memory.get_run(final["run_id"])["scenarios"][0]["id"] == final["scenarios"][0].id
 
@@ -38,17 +38,19 @@ def test_rule_rejection_makes_tactician_revise_by_style():
 
 def test_llm_critic_block_is_honoured_and_reranking_applied(monkeypatch):
     monkeypatch.setattr(config, "CRITIC_LLM", True)
+    engine = [e for e in run(inputs())[1] if e.agent == "Tactician" and e.type == "proposal"][0]
+    first, second = (s["id"] for s in engine.data["scenarios"][:2])  # the engine's own order
     llm = FakeLLM({
-        "strategist": [{"ranking": ["edrag_spam", "qc_lalo"],
-                        "plans": [{"tactic_id": "edrag_spam", "why_this_base": "Chain from the bottom."}]}],
-        "Critic": [{"issues": [{"scenario": "edrag_spam", "severity": "block", "message": "funnel collapses"}]}],
+        "strategist": [{"ranking": [second, first],
+                        "plans": [{"tactic_id": second, "why_this_base": "Chain from the bottom."}]}],
+        "Critic": [{"issues": [{"scenario": second, "severity": "block", "message": "funnel collapses"}]}],
     })
     final, events = run(inputs(), llm)
     first_prop = [e for e in events if e.agent == "Tactician" and e.type == "proposal"][0]
-    assert first_prop.data["scenarios"][0]["id"] == "edrag_spam"
+    assert first_prop.data["scenarios"][0]["id"] == second
     assert first_prop.data["scenarios"][0]["notes"] == "Chain from the bottom."
     assert any(e.rejected and "funnel collapses" in e.content for e in events)
-    assert "edrag_spam" not in [s.id for s in final["scenarios"]]
+    assert second not in [s.id for s in final["scenarios"]]
     assert events[-1].tokens > 0
     # efficient: one strategist call + one critic call, no reviewer call, nothing in later rounds
     assert sorted(llm.calls) == ["Critic", "strategist"]

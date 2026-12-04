@@ -363,6 +363,9 @@ async def attack_start(req: AttackRequest):
             image = _save_capture(png)
         brought = await asyncio.to_thread(_read_army_bar, _input_path("bases", image).read_bytes(), notes)
 
+    if not (brought.get("troops") or brought.get("heroes") or brought.get("spells")):
+        raise HTTPException(422, "No troops, spells or heroes found on screen. Open the attack screen "
+                                 "(the army bar must be visible at the bottom), then press START ATTACK again.")
     scenarios = run["scenarios"]
     best, score = deploy.match_scenario(brought.get("troops", {}), scenarios)
     if best and score >= 0.7:

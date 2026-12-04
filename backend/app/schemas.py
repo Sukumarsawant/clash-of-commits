@@ -119,6 +119,40 @@ class Threat(BaseModel):
     dps: float
 
 
+class DefenseIntel(BaseModel):
+    """One enemy building as the Scout understands it: level (read or estimated), real range, what it hits,
+    damage at that level and its counter-profile. Troop matchups are computed from these."""
+    i: int                       # index in BaseLayout.defenses
+    type: str
+    level: int | None = None
+    level_source: Literal["read", "estimated", "clamped", "unknown"] = "unknown"
+    max_level: int | None = None  # highest level this Town Hall allows
+    x: float
+    y: float
+    side: str                    # top-left | top-right | bottom-right | bottom-left | core
+    targets: str                 # air | ground | both
+    range_min: float
+    range_max: float
+    dps: float                   # at this level
+    splash: bool = False
+    anti_tank: bool = False
+    pushback: bool = False
+    covers_core: bool = False    # the Town Hall core is inside its range
+
+
+class ScoutReport(BaseModel):
+    """The Scout Critic's verdict on the reading: how much of the base we trust, what is missing or fixed."""
+    confidence: float = 1.0
+    trusted_source: bool = False   # layout JSON given by the player (vs a screenshot reading)
+    missing: dict[str, int] = Field(default_factory=dict)   # expected for this TH but not seen
+    extra: dict[str, int] = Field(default_factory=dict)     # more than this TH allows (dropped)
+    fixes: list[str] = Field(default_factory=list)
+    issues: list[dict] = Field(default_factory=list)        # {"severity": "block"|"warn", "message": str}
+    estimated_levels: int = 0
+    read_levels: int = 0
+    rescouted: bool = False
+
+
 class Analysis(BaseModel):
     town_hall: int
     air_total: float
@@ -141,6 +175,8 @@ class Analysis(BaseModel):
     unknown_types: list[str] = Field(default_factory=list)
     landmarks: list[dict] = Field(default_factory=list)  # every non-wall building: type, level, x, y
     enemy: dict | None = None  # official-API facts about the defender (TH, heroes); see enemy.summarize
+    defenses: list[DefenseIntel] = Field(default_factory=list)  # every armed building with level/range/profile
+    scout_report: ScoutReport | None = None  # filled by the Scout Critic
 
 
 class SpellDrop(BaseModel):
@@ -203,6 +239,10 @@ class Scenario(BaseModel):
     z: float = 0.0  # engine score behind p1/p2/p3 (the strategist may shift it a little)
     personalized: bool = False  # True when the strategist rewrote the plan for this base
     deploy: list[DeployStep] = Field(default_factory=list)  # who/where/when, filled after approval
+    custom: bool = False  # army composed for this base by the engine (not a preset tactic)
+    core: list[str] = Field(default_factory=list)  # units the plan cannot do without
+    heroes_required: list[str] = Field(default_factory=list)
+    matchup: dict[str, float] = Field(default_factory=dict)  # troop -> fit vs THIS base (+ good, - countered)
 
 
 class Issue(BaseModel):

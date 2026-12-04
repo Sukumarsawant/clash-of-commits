@@ -1,6 +1,7 @@
 """Deterministic checks the Critic runs before any LLM opinion, plus the human pause switch."""
 from __future__ import annotations
 
+import math
 import re
 import threading
 
@@ -52,7 +53,9 @@ def check(sc: Scenario, a: Analysis, armory: Armory, rules: list[str], stats: di
         block(f"army needs {sc.housing} housing but camps hold {sc.capacity_troops}")
     if sc.spell_housing > sc.capacity_spells:
         block(f"spells need {sc.spell_housing} slots but only {sc.capacity_spells} available")
-    t = gamedata.tactic(sc.id) or {"core": [], "heroes_required": []}
+    t = {"core": sc.core, "heroes_required": sc.heroes_required}
+    if not sc.core and (preset := gamedata.tactic(sc.id)):
+        t = preset
     hard = [m for m in sc.missing if m in t["core"] or m in t["heroes_required"]]
     soft = [m for m in sc.missing if m not in hard]
     if hard:
@@ -90,7 +93,107 @@ def check(sc: Scenario, a: Analysis, armory: Armory, rules: list[str], stats: di
         warn(f"low chance of 3 stars ({sc.p3:.0%}); consider it a 2-star plan")
     if a.unknown_types:
         warn("unrecognised buildings ignored: " + ", ".join(a.unknown_types))
+
+    issues += check_matchup(sc, a, armory)
     return issues
+
+
+# ---------- does the army suit THIS base? ----------
+COUNTERED = -0.5        # a core troop below this base fit is countered here
+ARMY_COUNTERED = -0.6   # the whole fighting army below this: reject
+FREEZE_TARGETS = {"InfernoTower", "Monolith", "Scattershot"}
+WALL_SIEGES = {"Wall Wrecker", "Log Launcher", "Battle Drill"}
+
+
+def _dist_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    vx, vy = bx - ax, by - ay
+    L = vx * vx + vy * vy or 1.0
+    t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / L))
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+
+def check_matchup(sc: Scenario, a: Analysis, armory: Armory) -> list[Issue]:
+    """Critic checks on troops vs these defenses, troop levels, Freeze coverage on the actual path, wall
+    breaching, the entry side, unused space and gaps in the scouting."""
+    out: list[Issue] = []
+
+    def block(msg: str) -> None:
+        out.append(Issue(scenario=sc.id, severity="block", message=msg))
+
+    def warn(msg: str) -> None:
+        out.append(Issue(scenario=sc.id, severity="warn", message=msg))
+
+    troops = gamedata.troops()
+    fighting = {n: c for n, c in sc.army.items() if troops.get(n, {}).get("role") not in ("support", "wallbreak")}
+
+    # 6. matchup: is the army (or one of its key troops) countered by this base?
+    if sc.matchup and fighting:
+        w = sum(troops.get(n, {}).get("housing", 0) * c for n, c in fighting.items() if n in sc.matchup) or 1
+        avg = sum(troops.get(n, {}).get("housing", 0) * c * sc.matchup[n] for n, c in fighting.items()
+                  if n in sc.matchup) / w
+        if avg < ARMY_COUNTERED:
+            block(f"this army is countered by the base (troop fit {avg:+.2f}): its defenses hit these troops "
+                  "harder than usual")
+        for n in sc.core:
+            f = sc.matchup.get(n)
+            if f is not None and f < COUNTERED:
+                warn(f"{n} is countered here (fit {f:+.2f})")
+
+    # 7. under-levelled key troops (official API levels)
+    for n in sc.core:
+        u = armory.troops.get(n)
+        if u and u.level and u.max_level:
+            r = u.level / u.max_level
+            if r < 0.5:
+                block(f"{n} is level {u.level}/{u.max_level}: too weak to carry this attack")
+            elif r < 0.75:
+                warn(f"{n} is only level {u.level}/{u.max_level}")
+
+    # 8. Freeze coverage: the big single-target killers within reach of the main path
+    ex, ey, cx, cy = sc.entry_point.x, sc.entry_point.y, a.core.x, a.core.y
+    on_path = [d for d in a.defenses if d.type in FREEZE_TARGETS and (sc.path == "air" or d.type != "Scattershot")
+               and d.targets in ("both", sc.path)
+               and _dist_to_segment(d.x, d.y, ex, ey, cx, cy) <= d.range_max + 1]
+    need = min(3, len(on_path))
+    have = sc.spells.get("Freeze Spell", 0)
+    if need and have < need - 1:
+        names = ", ".join(sorted({d.type for d in on_path}))
+        warn(f"main path from the {sc.entry_side} passes {len(on_path)} {names} but the plan brings only "
+             f"{have} Freeze")
+
+    # 9. ground attacks must get through walls
+    if sc.path == "ground":
+        ignore = any("wall_ignore" in troops.get(n, {}).get("tags", []) for n in sc.core)
+        breakers = any(troops.get(n, {}).get("role") == "wallbreak" for n in sc.army)
+        if not ignore and not breakers and sc.siege not in WALL_SIEGES and not sc.spells.get("Jump Spell"):
+            warn("ground army with no way through walls (no Wall Breakers, wall-breaking siege or Jump Spell)")
+
+    # 10. entry side much hotter than the weakest side for this path (unless the strategist chose it)
+    side_dps = {s: v.get(sc.path, 0) for s, v in a.sides.items()}
+    if side_dps and not sc.personalized:
+        weakest = min(side_dps, key=side_dps.get)
+        cur = side_dps.get(sc.entry_side, 0)
+        if side_dps[weakest] > 0 and cur > 1.3 * side_dps[weakest]:
+            warn(f"entry {sc.entry_side} takes {cur:.0f} {sc.path} dps; the {weakest} side takes only "
+                 f"{side_dps[weakest]:.0f}")
+
+    # 11. empty camp / spell space (only when the engine picked the army)
+    if armory.fixed_army is None:
+        if sc.housing < 0.9 * sc.capacity_troops:
+            warn(f"army uses {sc.housing}/{sc.capacity_troops} camp space")
+        if sc.spell_housing <= sc.capacity_spells - 2:
+            warn(f"spells use {sc.spell_housing}/{sc.capacity_spells} slots")
+
+    # 12. scouting: plans built on a weak or incomplete reading
+    rep = a.scout_report
+    if rep is not None and not rep.trusted_source:
+        if rep.confidence < 0.5:
+            warn(f"scouting confidence is only {rep.confidence:.0%}: re-scout fully zoomed out if you can")
+        from app.scout_check import unseen_pressure
+        gap, names = unseen_pressure(rep, sc.path)
+        if gap >= 0.5:
+            warn("probably on the base but not seen: " + ", ".join(names))
+    return out
 
 
 # ---------- human pause / resume ----------

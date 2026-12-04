@@ -91,3 +91,11 @@ def test_read_base_uses_llm_vision(tmp_path):
     got = vision.read_base(buf.getvalue(), "image/png", llm, name="shot.png")
     assert llm.calls == ["vision"] and got.image == "shot.png" and got.source == "vision"
     assert len(got.defenses) == len(truth.defenses)
+
+
+def test_reply_wrapped_in_one_item_list_is_unwrapped():
+    from app import llm as llm_mod
+    inner = {"town_hall_level": 12, "buildings": [["AirDefense", 100, 100, 160, 160, 9], ["Cannon", 700, 700, 760, 760]]}
+    assert llm_mod.normalize([inner], vision=True) == inner
+    got = vision.layout_from_detections({"buildings": [inner]}, 1000, 1000, name="t")  # old cached shape
+    assert got.town_hall == 12 and len(got.defenses) == 2

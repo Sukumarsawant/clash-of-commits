@@ -1,68 +1,127 @@
 {
-  "_note": "APPROXIMATE. Names match the official API's troop/spell/hero names. housing = army camp space. Capacities per Town Hall are estimates; a custom army can override them.",
+  "_note": "APPROXIMATE. Names match the official API's troop/spell/hero names. housing = army camp space. Capacities per Town Hall are estimates; a custom army can override them. hp = rough HP of one unit at max level; role = main | tank | support | wallbreak | cleanup | loot (how the army composer uses it); power = rough war strength at max level (0-1, community meta, unverified); tags: wall_ignore, defense_hunter, ad_hunter, chain, splash, spawner, ranged, aura.",
   "troops": {
-    "Barbarian":          {"housing": 1,  "flying": false},
-    "Archer":             {"housing": 1,  "flying": false},
-    "Giant":              {"housing": 5,  "flying": false, "preferred": "defenses"},
-    "Goblin":             {"housing": 1,  "flying": false, "preferred": "resources"},
-    "Wall Breaker":       {"housing": 2,  "flying": false, "preferred": "walls"},
-    "Balloon":            {"housing": 5,  "flying": true,  "preferred": "defenses"},
-    "Wizard":             {"housing": 4,  "flying": false},
-    "Healer":             {"housing": 14, "flying": true,  "preferred": "heal"},
-    "Dragon":             {"housing": 20, "flying": true},
-    "P.E.K.K.A":          {"housing": 25, "flying": false},
-    "Baby Dragon":        {"housing": 10, "flying": true},
-    "Miner":              {"housing": 6,  "flying": false},
-    "Electro Dragon":     {"housing": 30, "flying": true},
-    "Yeti":               {"housing": 18, "flying": false},
-    "Dragon Rider":       {"housing": 25, "flying": true,  "preferred": "defenses"},
-    "Electro Titan":      {"housing": 32, "flying": false},
-    "Root Rider":         {"housing": 20, "flying": false, "preferred": "defenses"},
-    "Thrower":            {"housing": 16, "flying": false},
-    "Minion":             {"housing": 2,  "flying": true},
-    "Hog Rider":          {"housing": 5,  "flying": false, "preferred": "defenses"},
-    "Valkyrie":           {"housing": 8,  "flying": false},
-    "Golem":              {"housing": 30, "flying": false, "preferred": "defenses"},
-    "Witch":              {"housing": 12, "flying": false},
-    "Lava Hound":         {"housing": 30, "flying": true,  "preferred": "air_defense"},
-    "Bowler":             {"housing": 6,  "flying": false},
-    "Ice Golem":          {"housing": 15, "flying": false, "preferred": "defenses"},
-    "Headhunter":         {"housing": 6,  "flying": false},
-    "Apprentice Warden":  {"housing": 20, "flying": false},
-    "Druid":              {"housing": 16, "flying": false},
-    "Super Barbarian":    {"housing": 5,  "flying": false},
-    "Super Archer":       {"housing": 12, "flying": false},
-    "Super Wall Breaker": {"housing": 8,  "flying": false, "preferred": "walls"},
-    "Sneaky Goblin":      {"housing": 3,  "flying": false, "preferred": "resources"},
-    "Rocket Balloon":     {"housing": 8,  "flying": true,  "preferred": "defenses"},
-    "Super Wizard":       {"housing": 10, "flying": false},
-    "Super Minion":       {"housing": 12, "flying": true},
-    "Inferno Dragon":     {"housing": 15, "flying": true},
-    "Super Valkyrie":     {"housing": 20, "flying": false},
-    "Super Witch":        {"housing": 40, "flying": false},
-    "Ice Hound":          {"housing": 40, "flying": true,  "preferred": "air_defense"},
-    "Super Bowler":       {"housing": 30, "flying": false},
-    "Super Dragon":       {"housing": 40, "flying": true},
-    "Super Hog Rider":    {"housing": 12, "flying": false, "preferred": "defenses"}
+    "Barbarian":          {"housing": 1, "flying": false, "hp": 300, "role": "cleanup", "power": 0.25},
+    "Archer":             {"housing": 1, "flying": false, "hp": 120, "role": "cleanup", "power": 0.35, "tags": ["ranged"]},
+    "Giant":              {"housing": 5, "flying": false, "preferred": "defenses", "hp": 2300, "role": "tank", "power": 0.35, "tags": ["defense_hunter"]},
+    "Goblin":             {"housing": 1, "flying": false, "preferred": "resources", "hp": 200, "role": "loot", "power": 0.1},
+    "Wall Breaker":       {"housing": 2, "flying": false, "preferred": "walls", "hp": 150, "role": "wallbreak", "power": 0.5},
+    "Balloon":            {"housing": 5, "flying": true, "preferred": "defenses", "hp": 1050, "role": "main", "power": 0.7, "tags": ["defense_hunter", "splash", "wall_ignore"]},
+    "Wizard":             {"housing": 4, "flying": false, "hp": 330, "role": "cleanup", "power": 0.4, "tags": ["splash", "ranged"]},
+    "Healer":             {"housing": 14, "flying": true, "preferred": "heal", "hp": 1600, "role": "support", "power": 0.6, "tags": ["wall_ignore"]},
+    "Dragon":             {"housing": 20, "flying": true, "hp": 5300, "role": "main", "power": 0.6, "tags": ["splash", "wall_ignore"]},
+    "P.E.K.K.A":          {"housing": 25, "flying": false, "hp": 9000, "role": "main", "power": 0.55},
+    "Baby Dragon":        {"housing": 10, "flying": true, "hp": 2500, "role": "cleanup", "power": 0.55, "tags": ["splash", "wall_ignore"]},
+    "Miner":              {"housing": 6, "flying": false, "hp": 1300, "role": "main", "power": 0.7, "tags": ["wall_ignore"]},
+    "Electro Dragon":     {"housing": 30, "flying": true, "hp": 5300, "role": "main", "power": 0.7, "tags": ["chain", "wall_ignore"]},
+    "Yeti":               {"housing": 18, "flying": false, "hp": 4800, "role": "main", "power": 0.65, "tags": ["spawner"]},
+    "Dragon Rider":       {"housing": 25, "flying": true, "preferred": "defenses", "hp": 5000, "role": "main", "power": 0.7, "tags": ["defense_hunter", "wall_ignore"]},
+    "Electro Titan":      {"housing": 32, "flying": false, "hp": 8000, "role": "tank", "power": 0.6, "tags": ["aura"]},
+    "Root Rider":         {"housing": 20, "flying": false, "preferred": "defenses", "hp": 7700, "role": "main", "power": 0.85, "tags": ["defense_hunter", "wall_ignore"]},
+    "Thrower":            {"housing": 16, "flying": false, "hp": 1100, "role": "cleanup", "power": 0.55, "tags": ["ranged"]},
+    "Minion":             {"housing": 2, "flying": true, "hp": 130, "role": "cleanup", "power": 0.3, "tags": ["wall_ignore"]},
+    "Hog Rider":          {"housing": 5, "flying": false, "preferred": "defenses", "hp": 1350, "role": "main", "power": 0.65, "tags": ["defense_hunter", "wall_ignore"]},
+    "Valkyrie":           {"housing": 8, "flying": false, "hp": 1900, "role": "main", "power": 0.45, "tags": ["splash"]},
+    "Golem":              {"housing": 30, "flying": false, "preferred": "defenses", "hp": 9500, "role": "tank", "power": 0.45, "tags": ["defense_hunter"]},
+    "Witch":              {"housing": 12, "flying": false, "hp": 450, "role": "main", "power": 0.45, "tags": ["spawner"]},
+    "Lava Hound":         {"housing": 30, "flying": true, "preferred": "air_defense", "hp": 9500, "role": "tank", "power": 0.6, "tags": ["ad_hunter", "wall_ignore"]},
+    "Bowler":             {"housing": 6, "flying": false, "hp": 1100, "role": "main", "power": 0.55, "tags": ["splash"]},
+    "Ice Golem":          {"housing": 15, "flying": false, "preferred": "defenses", "hp": 3700, "role": "tank", "power": 0.5, "tags": ["defense_hunter"]},
+    "Headhunter":         {"housing": 6, "flying": false, "hp": 450, "role": "cleanup", "power": 0.4},
+    "Apprentice Warden":  {"housing": 20, "flying": false, "hp": 1500, "role": "support", "power": 0.5},
+    "Druid":              {"housing": 16, "flying": false, "hp": 3000, "role": "support", "power": 0.6},
+    "Super Barbarian":    {"housing": 5, "flying": false, "hp": 1200, "role": "main", "power": 0.45},
+    "Super Archer":       {"housing": 12, "flying": false, "hp": 900, "role": "main", "power": 0.7, "tags": ["ranged", "splash"]},
+    "Super Wall Breaker": {"housing": 8, "flying": false, "preferred": "walls", "hp": 1000, "role": "wallbreak", "power": 0.55},
+    "Sneaky Goblin":      {"housing": 3, "flying": false, "preferred": "resources", "hp": 600, "role": "loot", "power": 0.2},
+    "Rocket Balloon":     {"housing": 8, "flying": true, "preferred": "defenses", "hp": 1350, "role": "main", "power": 0.7, "tags": ["defense_hunter", "splash", "wall_ignore"]},
+    "Super Wizard":       {"housing": 10, "flying": false, "hp": 500, "role": "main", "power": 0.5, "tags": ["chain", "ranged"]},
+    "Super Minion":       {"housing": 12, "flying": true, "hp": 1800, "role": "main", "power": 0.5, "tags": ["ranged", "wall_ignore"]},
+    "Inferno Dragon":     {"housing": 15, "flying": true, "hp": 2500, "role": "main", "power": 0.45, "tags": ["chain", "wall_ignore"]},
+    "Super Valkyrie":     {"housing": 20, "flying": false, "hp": 3800, "role": "main", "power": 0.55, "tags": ["splash"]},
+    "Super Witch":        {"housing": 40, "flying": false, "hp": 5000, "role": "main", "power": 0.45, "tags": ["spawner"]},
+    "Ice Hound":          {"housing": 40, "flying": true, "preferred": "air_defense", "hp": 13000, "role": "tank", "power": 0.5, "tags": ["ad_hunter", "wall_ignore"]},
+    "Super Bowler":       {"housing": 30, "flying": false, "hp": 1800, "role": "main", "power": 0.5, "tags": ["splash"]},
+    "Super Dragon":       {"housing": 40, "flying": true, "hp": 7000, "role": "main", "power": 0.6, "tags": ["splash", "wall_ignore"]},
+    "Super Hog Rider":    {"housing": 12, "flying": false, "preferred": "defenses", "hp": 3100, "role": "main", "power": 0.65, "tags": ["defense_hunter", "wall_ignore"]}
   },
-  "sieges": ["Wall Wrecker", "Battle Blimp", "Stone Slammer", "Siege Barracks", "Log Launcher", "Flame Flinger", "Battle Drill", "Troop Launcher"],
+  "sieges": [
+    "Wall Wrecker",
+    "Battle Blimp",
+    "Stone Slammer",
+    "Siege Barracks",
+    "Log Launcher",
+    "Flame Flinger",
+    "Battle Drill",
+    "Troop Launcher"
+  ],
   "spells": {
-    "Lightning Spell": 1, "Healing Spell": 2, "Rage Spell": 2, "Jump Spell": 2, "Freeze Spell": 1,
-    "Clone Spell": 3, "Invisibility Spell": 1, "Recall Spell": 2, "Poison Spell": 1, "Earthquake Spell": 1,
-    "Haste Spell": 1, "Skeleton Spell": 1, "Bat Spell": 1, "Overgrowth Spell": 2
+    "Lightning Spell": 1,
+    "Healing Spell": 2,
+    "Rage Spell": 2,
+    "Jump Spell": 2,
+    "Freeze Spell": 1,
+    "Clone Spell": 3,
+    "Invisibility Spell": 1,
+    "Recall Spell": 2,
+    "Poison Spell": 1,
+    "Earthquake Spell": 1,
+    "Haste Spell": 1,
+    "Skeleton Spell": 1,
+    "Bat Spell": 1,
+    "Overgrowth Spell": 2
   },
-  "heroes": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion", "Minion Prince"],
+  "heroes": [
+    "Barbarian King",
+    "Archer Queen",
+    "Grand Warden",
+    "Royal Champion",
+    "Minion Prince"
+  ],
   "capacity_by_th": {
-    "7":  {"troops": 200, "spells": 5},
-    "8":  {"troops": 200, "spells": 7},
-    "9":  {"troops": 220, "spells": 9},
-    "10": {"troops": 240, "spells": 10},
-    "11": {"troops": 260, "spells": 11},
-    "12": {"troops": 280, "spells": 11},
-    "13": {"troops": 300, "spells": 11},
-    "14": {"troops": 300, "spells": 11},
-    "15": {"troops": 320, "spells": 11},
-    "16": {"troops": 320, "spells": 11},
-    "17": {"troops": 340, "spells": 11}
+    "7": {
+      "troops": 200,
+      "spells": 5
+    },
+    "8": {
+      "troops": 200,
+      "spells": 7
+    },
+    "9": {
+      "troops": 220,
+      "spells": 9
+    },
+    "10": {
+      "troops": 240,
+      "spells": 10
+    },
+    "11": {
+      "troops": 260,
+      "spells": 11
+    },
+    "12": {
+      "troops": 280,
+      "spells": 11
+    },
+    "13": {
+      "troops": 300,
+      "spells": 11
+    },
+    "14": {
+      "troops": 300,
+      "spells": 11
+    },
+    "15": {
+      "troops": 320,
+      "spells": 11
+    },
+    "16": {
+      "troops": 320,
+      "spells": 11
+    },
+    "17": {
+      "troops": 340,
+      "spells": 11
+    }
   }
 }

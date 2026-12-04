@@ -4,21 +4,33 @@ from __future__ import annotations
 import math
 
 from app import gamedata
-from app.schemas import GRID, SIDES, Analysis, BaseLayout, Point, Threat
+from app.schemas import GRID, SIDES, Analysis, BaseLayout, DefenseIntel, Point, Threat
 
 # air_share = air-only dps / (air-only + ground-only dps). A typical maxed base sits near this value;
 # above it the base is anti-air heavy, below it anti-ground heavy.
 AIR_BIAS_REF = 0.66
 
 
-def _defense_dps(info: dict, th: int, level: int | None = None) -> float:
-    """Damage at the building's real level if we know it, else scaled by Town Hall level."""
+def _defense_dps(info: dict, th: int, level: int | None = None, btype: str | None = None) -> float:
+    """Damage at the building's real level if we know it, else at the level typical for this Town Hall."""
     if th < info.get("armed_from_th", 0):
         return 0.0
     mx = info.get("max_level")
+    if not level and btype:
+        level = gamedata.typical_level(btype, th)
     if level and mx:
         return info["dps"] * (0.35 + 0.65 * min(1.0, level / mx))
     return info["dps"] * gamedata.th_factor(th)
+
+
+def side_of(x: float, y: float, core: Point, core_radius: float = 4.5) -> str:
+    """Which side of the base a tile is on, seen from the core (isometric: low x = top-left, low y = top-right)."""
+    dx, dy = x - core.x, y - core.y
+    if math.hypot(dx, dy) <= core_radius:
+        return "core"
+    if abs(dx) >= abs(dy):
+        return "top-left" if dx < 0 else "bottom-right"
+    return "top-right" if dy < 0 else "bottom-left"
 
 
 def analyze(layout: BaseLayout) -> Analysis:
@@ -40,7 +52,7 @@ def analyze(layout: BaseLayout) -> Analysis:
             if d.type not in gamedata._load("gamedata/defenses.json")["other_footprints"]:
                 unknown.add(d.type)
             continue
-        dps = _defense_dps(info, th, d.level)
+        dps = _defense_dps(info, th, d.level, d.type)
         full = info["dps"] or 1
         strength[d.type] = strength.get(d.type, 0) + (dps / full if info["dps"] else 1.0)
         rmin, rmax = info["range"]
@@ -100,8 +112,25 @@ def analyze(layout: BaseLayout) -> Analysis:
 
     features = base_features(layout, strength, core)
 
+    intel = []
+    for idx, d in enumerate(pts):
+        info = table.get(d.type)
+        if info is None:
+            continue
+        rmin, rmax = info["range"]
+        lvl, src = d.level, "read" if d.level else "unknown"
+        if not lvl and (est := gamedata.typical_level(d.type, th)):
+            lvl, src = est, "estimated"
+        intel.append(DefenseIntel(
+            i=idx, type=d.type, level=lvl, level_source=src, max_level=gamedata.max_level_at(d.type, th),
+            x=d.x, y=d.y, side=side_of(d.x, d.y, core), targets=info["targets"], range_min=rmin, range_max=rmax,
+            dps=round(_defense_dps(info, th, d.level, d.type), 1), splash=bool(info.get("splash")),
+            anti_tank=bool(info.get("anti_tank")), pushback=bool(info.get("pushback")),
+            covers_core=rmin <= math.hypot(d.x - core.x, d.y - core.y) <= rmax))
+
     return Analysis(
         features=features,
+        defenses=intel,
         landmarks=[{"type": d.type, "level": d.level, "x": d.x, "y": d.y} for d in layout.defenses],
         town_hall=th,
         air_total=round(air_total, 1),

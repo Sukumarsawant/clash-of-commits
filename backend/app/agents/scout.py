@@ -42,6 +42,23 @@ def run(state: dict, ctx) -> dict:
     layout = state.get("layout")
     enemy = state.get("enemy")
     extra: dict = {}
+    hint = state.get("rescout_hint")
+    if hint and state.get("image") and ctx.llm is not None:  # second look, asked for by the Scout Critic
+        img = state["image"]
+        ctx.say("Scout", "thought", "Scout Critic asked for a second look: re-reading the screenshot with its hints…")
+        try:
+            new, meta = vision.read_base_full(img["bytes"], img["mime"], ctx.llm, name=img["name"],
+                                              fallback_th=layout.town_hall, use_cache=False,
+                                              context=(_context(enemy, state.get("roster")) + " " + hint).strip())
+        except (LLMError, vision.VisionError) as exc:  # keep the first reading
+            ctx.say("Scout", "thought", f"Second look failed ({exc}); keeping the first reading.")
+            return {"rescout_hint": None, "rescouted": True, "rescout_raw": None}
+        new.calibration = new.calibration or layout.calibration
+        new.town_hall = layout.town_hall  # already settled (API wins over a visual guess)
+        ctx.say("Scout", "thought", f"Second look: {len(new.defenses)} buildings (first look: {len(layout.defenses)}).")
+        return {"layout": new, "rescout_hint": None, "rescouted": True, "rescout_raw": meta.get("raw"),
+                "first_reading": layout}
+
     for note in state.get("pre_notes") or []:
         ctx.say("Scout", "thought", note)
     if enemy:

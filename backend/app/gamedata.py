@@ -80,3 +80,49 @@ def tactics() -> list[dict]:
 
 def tactic(tactic_id: str) -> dict | None:
     return next((t for t in tactics() if t["id"] == tactic_id), None)
+
+
+# ---------- Town Hall caps (data/gamedata/th_caps.json) ----------
+
+def _th_table(building_type: str, key: str) -> dict[str, int]:
+    return _load("gamedata/th_caps.json")["buildings"].get(building_type, {}).get(key, {})
+
+
+def _at_th(table: dict[str, int], th: int) -> int | None:
+    """Value for this Town Hall; above the highest TH listed, the highest TH's value."""
+    if not table:
+        return None
+    if str(th) in table:
+        return table[str(th)]
+    known = sorted(int(k) for k in table)
+    return table[str(known[-1])] if th > known[-1] else None
+
+
+def max_level_at(building_type: str, th: int) -> int | None:
+    """Highest level of this building a Town Hall `th` allows (None if unknown or not unlocked)."""
+    return _at_th(_th_table(building_type, "max_level"), th)
+
+
+def expected_count(building_type: str, th: int) -> int | None:
+    """How many a fully built base of this Town Hall has: 0 if not unlocked yet, None if we have no data."""
+    table = _th_table(building_type, "count")
+    if not table:
+        return None
+    return _at_th(table, th) or 0
+
+
+def th_buildings() -> list[str]:
+    return list(_load("gamedata/th_caps.json")["buildings"])
+
+
+def merge_groups() -> dict[str, list[str]]:
+    """TH16 merged buildings: each Ricochet Cannon replaces two Cannons, each Multi-Archer Tower two Archer Towers."""
+    return _load("gamedata/th_caps.json")["merge_groups"]
+
+
+def typical_level(building_type: str, th: int) -> int | None:
+    """Level to assume when the screenshot didn't show one: a war base is usually near (not at) max."""
+    mx = max_level_at(building_type, th)
+    if not mx:
+        return None
+    return max(1, round(mx * 0.9)) if mx > 3 else mx

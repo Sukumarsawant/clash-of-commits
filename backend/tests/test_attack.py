@@ -87,3 +87,9 @@ def test_attack_with_custom_army_reads_troop_bar(scouted):
 
 def test_attack_without_scout_is_404():
     assert TestClient(main.app).post("/attack/start", json={"brought": {"troops": {}}}).status_code == 404
+
+
+def test_attack_on_a_screen_without_an_army_is_a_clear_error(scouted):
+    c, _, _ = scouted
+    r = c.post("/attack/start", json={"brought": {"troops": {}, "spells": {}, "heroes": []}})
+    assert r.status_code == 422 and "attack screen" in r.json()["detail"]
