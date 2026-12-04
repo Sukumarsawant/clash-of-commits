@@ -93,6 +93,88 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
     return steps
 
 
+# ---------- red zone: never suggest a drop inside the base ----------
+
+RED_BORDER = 1.0   # the game forbids drops about a tile around every building
+SAFETY = 1.5       # extra tiles for detection / screen-mapping error
+
+
+def blocker_points(layout: BaseLayout) -> list[tuple[float, float]]:
+    """Corners of every blocker's footprint grown by the red border. Old layouts without blockers use the defenses."""
+    items = [(b.x, b.y, b.size) for b in layout.blockers] or \
+            [(d.x, d.y, gamedata.footprint(d.type) or 3) for d in layout.defenses]
+    pts = []
+    for x, y, size in items:
+        r = size / 2 + RED_BORDER
+        pts += [(x - r, y - r), (x - r, y + r), (x + r, y - r), (x + r, y + r)]
+    return pts
+
+
+def _hull(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]  # counter-clockwise
+
+
+def _signed_dist(hull: list[tuple[float, float]], x: float, y: float) -> float:
+    """Distance from the hull edge: positive outside, negative inside."""
+    inside, best = True, float("inf")
+    for i in range(len(hull)):
+        (ax, ay), (bx, by) = hull[i], hull[(i + 1) % len(hull)]
+        if (bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0:
+            inside = False
+        dx, dy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / ((dx * dx + dy * dy) or 1)))
+        best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy))
+    return -best if inside else best
+
+
+def make_safe(steps: list[DeployStep], layout: BaseLayout, core: Point) -> list[DeployStep]:
+    """Slide every troop/hero/siege drop straight away from the core until it is clear of the base's red zone
+    (all buildings + outer wall, plus a safety margin). Spells are cast inside the base, so they are left alone."""
+    hull = _hull(blocker_points(layout))
+    if len(hull) < 3:
+        return steps
+    cx, cy = (sum(p[0] for p in hull) / len(hull), sum(p[1] for p in hull) / len(hull))
+    if _signed_dist(hull, core.x, core.y) > 0:  # odd core: use the base's middle instead
+        core = Point(x=cx, y=cy)
+    out = []
+    for s in steps:
+        if s.kind == "spell" or _signed_dist(hull, s.x, s.y) >= SAFETY:
+            out.append(s)
+            continue
+        vx, vy = s.x - core.x, s.y - core.y
+        n = math.hypot(vx, vy)
+        if n < 0.1:  # drop on the core itself: head away from the base's middle, or to the top corner
+            vx, vy = s.x - cx, s.y - cy
+            n = math.hypot(vx, vy)
+            if n < 0.1:
+                vx, vy, n = -1.0, -1.0, math.sqrt(2)
+        vx, vy = vx / n, vy / n
+        x, y = s.x, s.y
+        for _ in range(200):
+            nx, ny = min(max(x + vx * 0.25, 0.5), GRID - 0.5), min(max(y + vy * 0.25, 0.5), GRID - 0.5)
+            if (nx, ny) == (x, y) or _signed_dist(hull, nx, ny) >= SAFETY:
+                x, y = nx, ny
+                break
+            x, y = nx, ny
+        out.append(s.model_copy(update={"x": round(x, 1), "y": round(y, 1)}))
+    return out
+
+
 def with_screen(steps: list[DeployStep], layout: BaseLayout) -> list[dict]:
     """Add screen positions (fractions 0-1 of the screenshot) using the scouting calibration."""
     cal = layout.calibration

@@ -8,7 +8,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics
+from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics, vision
 from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
@@ -353,15 +353,30 @@ async def attack_start(req: AttackRequest):
     notes: list[str] = []
 
     brought = req.brought
-    if brought is None:
-        image = req.image_file
-        if not image:
-            try:
-                png, _ = await asyncio.to_thread(capture.capture, req.capture_source)
-            except capture.CaptureError as exc:
-                raise HTTPException(503, f"capture failed: {exc}")
-            image = _save_capture(png)
-        brought = await asyncio.to_thread(_read_army_bar, _input_path("bases", image).read_bytes(), notes)
+    image = req.image_file
+    if brought is None and not image:
+        try:
+            png, _ = await asyncio.to_thread(capture.capture, req.capture_source)
+        except capture.CaptureError as exc:
+            raise HTTPException(503, f"capture failed: {exc}")
+        image = _save_capture(png)
+    screen_layout = layout  # where the base is on screen + its red zone; best read from the attack screen itself
+    if image:
+        shot = _input_path("bases", image).read_bytes()
+        jobs = [asyncio.to_thread(_read_attack_base, shot, image, layout.town_hall, req.corners)]
+        if brought is None:
+            jobs.append(asyncio.to_thread(_read_army_bar, shot, notes))
+        got = await asyncio.gather(*jobs)
+        if got[0] is not None:
+            screen_layout = got[0]
+            notes.append("Positions read from the attack screen"
+                         + (" using the corners you fitted." if req.corners else "."))
+        else:
+            notes.append("Could not re-read the base on the attack screen: using the scout screenshot's positions.")
+        if brought is None:
+            brought = got[1]
+    a_now = analyze(screen_layout)  # the base on the screen you attack on (grid of the fitted corners if given)
+    a_now.enemy = summary.get("enemy")
 
     if not (brought.get("troops") or brought.get("heroes") or brought.get("spells")):
         raise HTTPException(422, "No troops, spells or heroes found on screen. Open the attack screen "
@@ -377,8 +392,7 @@ async def attack_start(req: AttackRequest):
         armory = army.from_custom({"town_hall": th, "troops": brought.get("troops", {}), "spells": brought.get("spells", {}),
                                    "heroes": brought.get("heroes", []), "siege": brought.get("siege"),
                                    "capacity_troops": 999, "capacity_spells": 99})
-        a = analyze(layout)
-        a.enemy = summary.get("enemy")
+        a = a_now
         ranked = tactics.rank(a, armory, memory.tactic_stats, top=1)
         if ranked:
             sc = ranked[0]
@@ -393,7 +407,16 @@ async def attack_start(req: AttackRequest):
         sc.deploy = deploy.build(sc, a)
         notes.append(f"Custom army: best use of what you brought is '{sc.name}'"
                      + (f" (1★ {sc.p1:.0%}, 2★ {sc.p2:.0%}, 3★ {sc.p3:.0%})." if sc.p1 else "."))
-    steps = deploy.with_screen(sc.deploy, layout)
+    if mode == "suggested" and screen_layout is not layout:
+        # same army, tactic and side as scouted, but entry/funnel/spell spots worked out on the attack screen's grid
+        t = gamedata.tactic(sc.id)
+        if t:
+            entry, funnel, phases, drops, _ = tactics.plan_geometry(t, a_now, sc.spells, sc.entry_side)
+            sc = sc.model_copy(update={"entry_point": entry, "funnel": funnel, "phases": phases, "spell_drops": drops})
+        sc.deploy = deploy.build(sc, a_now)
+    # keep every troop/hero/siege drop out of the red zone of the base as seen right now
+    sc.deploy = deploy.make_safe(sc.deploy, screen_layout, a_now.core)
+    steps = deploy.with_screen(sc.deploy, screen_layout)
     plan = {"scenario": sc.name, "tactic_id": sc.id, "entry_side": sc.entry_side,
             "p1": sc.p1, "p2": sc.p2, "p3": sc.p3, "steps": steps}
     attack_id = memory.save_attack(run_id, mode, sc.id, score, brought, plan)
@@ -401,7 +424,22 @@ async def attack_start(req: AttackRequest):
                                    content=f"Attack #{attack_id} ({mode}): {sc.name} from {sc.entry_side}, "
                                            f"{len(steps)} deploy steps. " + " ".join(notes)))
     return {"attack_id": attack_id, "run_id": run_id, "mode": mode, "match": score, "brought": brought,
-            "notes": notes, "screen_mapped": layout.calibration is not None, **plan}
+            "notes": notes, "screen_mapped": screen_layout.calibration is not None,
+            # x/y are tiles of the player's fitted corners: the overlay may re-map them itself after a re-fit
+            "corner_grid": bool(req.corners) and screen_layout is not layout, **plan}
+
+
+def _read_attack_base(png: bytes, name: str, th: int, corners: list[list[float]] | None = None) -> BaseLayout | None:
+    """Re-read the base on the attack screenshot (the camera may differ from scouting). None if it fails."""
+    llm = get_llm()
+    if llm is None:
+        return None
+    llm.deadline = time.time() + 90
+    try:
+        mime = "image/png" if png.startswith(b"\x89PNG") else "image/jpeg"
+        return vision.read_base(png, mime, llm, name=name, fallback_th=th, corners=corners)
+    except Exception:
+        return None
 
 
 def _read_army_bar(png: bytes, notes: list[str]) -> dict:

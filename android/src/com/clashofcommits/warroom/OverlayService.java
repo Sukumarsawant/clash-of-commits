@@ -57,6 +57,11 @@ public class OverlayService extends Service {
     private int spoken = -1;
     private MarkerView markers;
     private WindowManager.LayoutParams markerLp;
+    // corner fitting
+    private CornerView fit;
+    private Runnable afterFit;
+    private float[] corners;               // last locked village corners (screen fractions)
+    private boolean cornerGrid = false;    // the current plan's tiles are on the fitted-corner grid
     private final Runnable ticker = this::tick;
     private WindowManager.LayoutParams panelLp, bubbleLp;
     private boolean expanded = true, busy = false;
@@ -96,6 +101,7 @@ public class OverlayService extends Service {
     public void onDestroy() {
         ui.removeCallbacks(ticker);
         if (markers != null) try { wm.removeView(markers); } catch (Exception ignored) {}
+        if (fit != null) try { wm.removeView(fit); } catch (Exception ignored) {}
         try { wm.removeView(panel); } catch (Exception ignored) {}
         try { wm.removeView(bubble); } catch (Exception ignored) {}
         if (tts != null) tts.shutdown();
@@ -168,6 +174,9 @@ public class OverlayService extends Service {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(15);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button refit = small("⌖");  // re-fit the village corners (e.g. after zooming or panning mid-attack)
+        refit.setOnClickListener(v -> { if (fit == null && !busy) showFit(attacking ? this::applyCorners : null); });
+        header.addView(refit);
         Button fade = small("◐");
         fade.setOnClickListener(v -> cycleAlpha());
         Button min = small("—");
@@ -207,7 +216,11 @@ public class OverlayService extends Service {
         attackBtn.setTypeface(Typeface.DEFAULT_BOLD);
         attackBtn.setTextColor(Color.WHITE);
         attackBtn.setBackground(bg(Color.rgb(185, 28, 28), 8));
-        attackBtn.setOnClickListener(v -> { if (attacking) stopAttack("Attack stopped."); else startAttack(); });
+        attackBtn.setOnClickListener(v -> {
+            if (fit != null) lockFit();
+            else if (attacking) stopAttack("Attack stopped.");
+            else startAttack();
+        });
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
         alp.setMargins(0, 0, 0, dp(6));
         panel.addView(attackBtn, alp);
@@ -487,7 +500,57 @@ public class OverlayService extends Service {
 
     // ---------- attack mode ----------
 
+    /** START ATTACK: first fit the village corners (pre-filled from last time), then capture + plan. */
     private void startAttack() {
+        if (busy) return;
+        showFit(this::captureAndPlan);
+    }
+
+    private void showFit(Runnable then) {
+        float[] start = corners != null ? corners : CornerView.decode(Api.prefs(this).getString("corners", ""));
+        fit = new CornerView(this, start != null ? start : CornerView.defaults());
+        afterFit = then;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        wm.addView(fit, lp);
+        if (!expanded) setExpanded(true);
+        wm.removeView(panel);  // keep the panel (with the LOCK button) above the diamond
+        wm.addView(panel, panelLp);
+        attackBtn.setText("✔  LOCK CORNERS");
+        status.setTextColor(Color.rgb(56, 189, 248));
+        status.setText("Zoom fully out, then drag the 4 blue corners onto the corners of the grass. "
+                + "Drag the middle dot to move all. Then tap ✔ LOCK CORNERS.");
+    }
+
+    private void lockFit() {
+        corners = fit.corners();
+        Api.prefs(this).edit().putString("corners", CornerView.encode(corners)).apply();
+        try { wm.removeView(fit); } catch (Exception ignored) {}
+        fit = null;
+        attackBtn.setText(attacking ? "■  STOP ATTACK" : "⚔  START ATTACK");
+        status.setTextColor(Color.rgb(245, 158, 11));
+        status.setText("Corners locked. Don't zoom or pan; if you do, tap ⌖ to re-fit.");
+        Runnable next = afterFit;
+        afterFit = null;
+        if (next != null) next.run();
+    }
+
+    /** After a re-fit during the attack: move every marker to the new corners (no new scan needed). */
+    private void applyCorners() {
+        if (markers == null) return;
+        if (cornerGrid) {
+            markers.setCorners(corners);
+            line("⌖ Markers moved to the new corners.");
+        } else {
+            line("⚠ This plan's positions came from the scout screenshot; re-fitting can't move them. Start a new attack.");
+        }
+    }
+
+    private void captureAndPlan() {
         if (busy) return;
         busy = true;
         attackBtn.setEnabled(false);
@@ -507,6 +570,11 @@ public class OverlayService extends Service {
                 }
                 JSONObject body = new JSONObject().put("image_file", cap.getString("name"));
                 if (lastRunId > 0) body.put("run_id", lastRunId);
+                if (corners != null) {
+                    JSONArray k = new JSONArray();
+                    for (int i = 0; i < 4; i++) k.put(new JSONArray().put(corners[2 * i]).put(corners[2 * i + 1]));
+                    body.put("corners", k);
+                }
                 JSONObject r = Api.post(base + "/attack/start", body, 90000);
                 ui.post(() -> onAttackPlan(r));
             } catch (Exception e) {
@@ -560,6 +628,8 @@ public class OverlayService extends Service {
             wm.removeView(expanded ? panel : bubble);
             wm.addView(expanded ? panel : bubble, expanded ? panelLp : bubbleLp);
         }
+        cornerGrid = r.optBoolean("corner_grid");
+        markers.setCorners(cornerGrid ? corners : null);
         markers.setSteps(attackSteps);
         markers.setElapsed(-1);
         tts.speak("Attack plan ready. Deploy your first unit.", TextToSpeech.QUEUE_FLUSH, null, "atk");

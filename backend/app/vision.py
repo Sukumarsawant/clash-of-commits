@@ -12,7 +12,7 @@ import io
 import statistics
 
 from app import config, gamedata
-from app.schemas import GRID, BaseLayout, Calibration, Defense
+from app.schemas import GRID, BaseLayout, Blocker, Calibration, Defense
 
 
 class VisionError(RuntimeError):
@@ -25,15 +25,20 @@ def _prompt(context: str = "") -> str:
         "This is a Clash of Clans home-village screenshot of an enemy base (isometric view), usually the war "
         "scout screen.\n"
         + (f"Known facts from the official API: {context}\n" if context else "")
-        + "Detect every defensive building plus the Town Hall, Clan Castle and resource storages.\n"
-        "Ignore walls, traps, decorations, obstacles, troops and UI elements (buttons, banners, "
+        + "Detect every building of the village: defenses, Town Hall, Clan Castle, storages, and also army camps, "
+        "barracks, laboratory, factories, collectors, mines, drills, builder huts and pet house (type \"Other\" "
+        "for those non-defense ones). Do not list single wall pieces.\n"
+        "Ignore traps, decorations, obstacles (trees, rocks), troops and UI elements (buttons, banners, "
         "the emulator's status bar, war/scout overlays).\n"
         f"Allowed type names: {', '.join(types)}. Use \"Other\" if unsure.\n"
+        "Also give \"outline\": 4 to 8 points [y, x] (0-1000) tracing the outermost edge of the base, i.e. the "
+        "outer wall or the outermost building, going around it; these mark where troops cannot be dropped.\n"
         "Estimate each defense's level from its look (higher levels look bigger, darker, more gold/purple); "
         "levels cannot exceed what the Town Hall level allows. Use null if you cannot tell.\n"
         "Also read the enemy player's name and their war map number if shown on screen.\n"
         "Return compact JSON only: {\"town_hall_level\": int or null, \"enemy_name\": str or null, "
-        "\"map_position\": int or null, \"buildings\": [[type, ymin, xmin, ymax, xmax, level or null], ...]}\n"
+        "\"map_position\": int or null, \"buildings\": [[type, ymin, xmin, ymax, xmax, level or null], ...], "
+        "\"outline\": [[y, x], ...]}\n"
         "Box coordinates are normalised to 0-1000. No other text."
     )
 
@@ -57,7 +62,9 @@ def image_size(data: bytes) -> tuple[int, int]:
 
 
 def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
-                           fallback_th: int | None = None, iso_ratio: float | None = None) -> BaseLayout:
+                           fallback_th: int | None = None, iso_ratio: float | None = None,
+                           calibration: Calibration | None = None) -> BaseLayout:
+    """calibration: an exact mapping (from the corners the player fitted); else it is guessed from building sizes."""
     iso = iso_ratio or config.ISO_RATIO
     dets = []
     inner = resp.get("buildings")
@@ -79,19 +86,37 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
         cy = ymax / 1000 * height - w_px * iso / 2
         dets.append((gamedata.canonical_building(str(b.get("type", ""))), cx, cy, w_px, b))
 
-    samples = [w / fp for t, _, _, w, _ in dets if (fp := gamedata.footprint(t)) and w > 0]
-    if not samples:
-        raise VisionError("no buildings of known size were detected; cannot work out the zoom level")
-    tile_w = statistics.median(samples)
-    tile_h = tile_w * iso
+    if calibration is not None:
+        cal, tile_w = calibration, calibration.tile_w
+        if not dets:
+            raise VisionError("no buildings were detected on the screenshot")
+        pts = [cal.to_grid(cx, cy) for _, cx, cy, _, _ in dets]
+    else:
+        samples = [w / fp for t, _, _, w, _ in dets if (fp := gamedata.footprint(t)) and w > 0]
+        if not samples:
+            raise VisionError("no buildings of known size were detected; cannot work out the zoom level")
+        tile_w = statistics.median(samples)
+        tile_h = tile_w * iso
 
-    raw = Calibration(image_w=width, image_h=height, origin_x=0, origin_y=0, tile_w=tile_w, tile_h=tile_h)
-    pts = [raw.to_grid(cx, cy) for _, cx, cy, _, _ in dets]
-    sx = GRID / 2 - (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
-    sy = GRID / 2 - (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
-    cal = Calibration(image_w=width, image_h=height,
-                      origin_x=(sy - sx) * tile_w / 2, origin_y=(-sx - sy) * tile_h / 2,
-                      tile_w=tile_w, tile_h=tile_h)
+        raw = Calibration(image_w=width, image_h=height, origin_x=0, origin_y=0, tile_w=tile_w, tile_h=tile_h)
+        pts = [raw.to_grid(cx, cy) for _, cx, cy, _, _ in dets]
+        sx = GRID / 2 - (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
+        sy = GRID / 2 - (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
+        cal = Calibration(image_w=width, image_h=height,
+                          origin_x=(sy - sx) * tile_w / 2, origin_y=(-sx - sy) * tile_h / 2,
+                          tile_w=tile_w, tile_h=tile_h)
+
+    # red-zone blockers: every detected building (incl. "Other") + the outer-wall outline
+    blockers = []
+    for t, cx, cy, w_px, _ in dets:
+        gx, gy = cal.to_grid(cx, cy)
+        size = gamedata.footprint(t) or min(max(round(w_px / tile_w), 1), 5)
+        blockers.append(Blocker(x=round(gx, 1), y=round(gy, 1), size=size))
+    for pt in resp.get("outline") or []:
+        if isinstance(pt, (list, tuple)) and len(pt) == 2 and all(isinstance(v, (int, float)) for v in pt):
+            gx, gy = cal.to_grid(pt[1] / 1000 * width, pt[0] / 1000 * height)
+            if -2 <= gx <= GRID + 2 and -2 <= gy <= GRID + 2:  # ignore wild points
+                blockers.append(Blocker(x=round(gx, 1), y=round(gy, 1), size=0))
 
     defenses = []
     for (t, cx, cy, _, b), _p in zip(dets, pts):
@@ -115,7 +140,8 @@ def layout_from_detections(resp: dict, width: int, height: int, *, name: str,
     th = int(th) if isinstance(th, (int, float)) and 1 <= th <= 20 else (fallback_th or 0)
     if not th:
         raise VisionError("Town Hall level unknown: give a defender tag/profile or a readable screenshot")
-    return BaseLayout(name=name, town_hall=th, defenses=defenses, source="vision", calibration=cal)
+    return BaseLayout(name=name, town_hall=th, defenses=defenses, source="vision", calibration=cal,
+                      blockers=blockers)
 
 
 def framing_report(layout: BaseLayout) -> dict:
@@ -144,13 +170,14 @@ def framing_report(layout: BaseLayout) -> dict:
 
 
 def read_base(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None,
-              context: str = "") -> BaseLayout:
-    layout, _ = read_base_full(image, mime, llm, name=name, fallback_th=fallback_th, context=context)
+              context: str = "", corners: list[list[float]] | None = None) -> BaseLayout:
+    layout, _ = read_base_full(image, mime, llm, name=name, fallback_th=fallback_th, context=context, corners=corners)
     return layout
 
 
 def read_base_full(image: bytes, mime: str, llm, *, name: str, fallback_th: int | None = None,
-                   context: str = "", use_cache: bool = True) -> tuple[BaseLayout, dict]:
+                   context: str = "", use_cache: bool = True,
+                   corners: list[list[float]] | None = None) -> tuple[BaseLayout, dict]:
     """Layout + what Gemini read about the enemy ({"enemy_name", "map_position"}).
     The same screenshot (same bytes) is read only once: replies are cached in data/cache/vision.
     use_cache=False forces a fresh look (the Scout Critic's re-scout with hints); the new reply is cached
@@ -168,7 +195,8 @@ def read_base_full(image: bytes, mime: str, llm, *, name: str, fallback_th: int 
         if use_cache:
             remember(image, resp)
     w, h = image_size(image)
-    layout = layout_from_detections(resp, w, h, name=name, fallback_th=fallback_th)
+    cal = Calibration.from_corners(corners, w, h) if corners else None
+    layout = layout_from_detections(resp, w, h, name=name, fallback_th=fallback_th, calibration=cal)
     layout.image = name
     mp = resp.get("map_position")
     meta = {"enemy_name": resp.get("enemy_name") if isinstance(resp.get("enemy_name"), str) else None,

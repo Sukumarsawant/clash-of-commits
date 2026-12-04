@@ -27,6 +27,27 @@ def test_deploy_script_uses_every_unit_once():
         assert all(0 <= s.x <= 44 and 0 <= s.y <= 44 for s in steps)
 
 
+def test_no_drop_inside_the_red_zone():
+    """Every troop/hero/siege drop ends up clear of all buildings + the outer wall, with a margin."""
+    from app.schemas import Blocker, Point
+    lay = layout("anti_ground_th16")
+    a = analyze(lay)
+    lay.blockers = [Blocker(x=d.x, y=d.y, size=3) for d in lay.defenses] + \
+                   [Blocker(x=x, y=y) for x, y in ((8, 8), (8, 36), (36, 8), (36, 36))]  # outer wall corners
+    hull = deploy._hull(deploy.blocker_points(lay))
+    arm = army.from_player(load_json("inputs/profiles/sample_attacker_th16.json"), source="file")
+    for sc in tactics.rank(a, arm, top=10):
+        raw = deploy.build(sc, a)
+        raw.append(raw[0].model_copy(update={"x": a.core.x, "y": a.core.y, "kind": "troop"}))  # worst case: on the core
+        for s in deploy.make_safe(raw, lay, a.core):
+            if s.kind == "spell":
+                continue
+            d = deploy._signed_dist(hull, s.x, s.y)
+            on_edge = s.x in (0.5, 43.5) or s.y in (0.5, 43.5)
+            assert d >= deploy.SAFETY - 0.01 or on_edge, (sc.id, s.unit, s.x, s.y, d)
+    assert deploy.make_safe([], lay, Point(x=22, y=22)) == []
+
+
 def test_queen_charge_starts_with_queen_and_healers():
     a = analyze(layout("anti_ground_th16"))
     arm = army.from_player(load_json("inputs/profiles/sample_attacker_th16.json"), source="file")
@@ -83,6 +104,30 @@ def test_attack_with_custom_army_reads_troop_bar(scouted):
     assert {"Hog Rider", "Miner", "Healer", "Rage Spell", "Archer Queen"} <= units
     assert "Dragon" not in units  # only what was brought
     assert llm.calls.count("vision") == 2  # base (scout) + troop bar (attack)
+
+
+def test_corner_calibration_maps_grid_corners_exactly():
+    from app.schemas import Calibration
+    corners = [[0.5, 0.05], [0.9, 0.5], [0.5, 0.95], [0.1, 0.5]]  # top, right, bottom, left
+    cal = Calibration.from_corners(corners, 1600, 900)
+    for (gx, gy), (u, v) in zip(((0, 0), (44, 0), (44, 44), (0, 44)), corners):
+        px, py = cal.to_image(gx, gy)
+        assert abs(px - u * 1600) < 1 and abs(py - v * 900) < 1
+    assert all(abs(a - b) < 1e-6 for a, b in zip(cal.to_grid(*cal.to_image(10, 30)), (10, 30)))
+
+
+def test_attack_with_fitted_corners_uses_them(scouted):
+    c, scout, _ = scouted
+    plan = scout["scenarios"][0]
+    brought = {"troops": plan["army"], "spells": plan["spells"], "heroes": plan["heroes"], "siege": plan["siege"]}
+    corners = [[0.5, 0.02], [0.95, 0.5], [0.5, 0.98], [0.05, 0.5]]
+    r = c.post("/attack/start", json={"brought": brought, "image_file": scout["image"], "corners": corners})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert any("corners you fitted" in n for n in body["notes"])
+    assert body["mode"] == "suggested" and body["screen_mapped"] and body["corner_grid"]
+    assert all(0 <= s["u"] <= 1 and 0 <= s["v"] <= 1 for s in body["steps"])
+    assert c.post("/attack/start", json={"brought": brought, "corners": [[0, 0]]}).status_code == 422
 
 
 def test_attack_without_scout_is_404():
