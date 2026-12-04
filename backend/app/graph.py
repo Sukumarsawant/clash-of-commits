@@ -1,53 +1,64 @@
-"""LangGraph pipeline: Scout -> Tactician -> Critic -(reject)-> Tactician ... -> Reviewer."""
+"""LangGraph battle pipeline: Scout -> Tactician -> Critic -(reject)-> Tactician ... -> Reviewer."""
 from __future__ import annotations
 
 import time
-from typing import Callable, TypedDict
+from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from app import agents
-from app.schemas import AgentEvent, BaseLayout
-
-MAX_ROUNDS = 3
+from app.agents.base import Ctx
+from app.guardrails import Control
 
 
 class State(TypedDict, total=False):
-    base: BaseLayout
-    threats: list
-    plan: dict
-    approved: bool
+    layout: Any           # BaseLayout | None (None -> Scout reads `image`)
+    image: dict           # {"name", "bytes", "mime"}
+    defender_th: int | None
+    armory: Any           # Armory
+    rules: list[str]
+    analysis: Any         # Analysis
+    scenarios: list
     issues: list
+    excluded: list[str]
+    excluded_styles: list[str]
     round: int
+    approved: bool
+    done: bool
     briefing: str
+    run_id: int
 
 
-def build_graph(emit: Callable[[AgentEvent], None], delay: float = 0.0):
-    def wrap(fn):
+def build_graph(ctx: Ctx, control: Control | None = None, delay: float = 0.0):
+    def wrap(name, fn):
         def node(state: State) -> dict:
+            if control is not None and control.paused:
+                ctx.say("System", "system", f"Paused by human before {name}. Press Resume to continue.")
+                control.wait()
+                ctx.say("System", "system", "Resumed.")
             if delay:
                 time.sleep(delay)
-            return fn(state, emit)
+            return fn(state, ctx)
         return node
 
-    def route(state: State) -> str:
-        if state.get("approved") or state.get("round", 0) >= MAX_ROUNDS:
-            return "reviewer"
-        return "tactician"
+    def after_critic(state: State) -> str:
+        return "reviewer" if state.get("done") or state.get("approved") else "tactician"
 
     g = StateGraph(State)
     for name in ("scout", "tactician", "critic", "reviewer"):
-        g.add_node(name, wrap(getattr(agents, name)))
+        g.add_node(name, wrap(name, getattr(agents, name).run))
     g.add_edge(START, "scout")
     g.add_edge("scout", "tactician")
     g.add_edge("tactician", "critic")
-    g.add_conditional_edges("critic", route, {"tactician": "tactician", "reviewer": "reviewer"})
+    g.add_conditional_edges("critic", after_critic, {"tactician": "tactician", "reviewer": "reviewer"})
     g.add_edge("reviewer", END)
     return g.compile()
 
 
-def run_battle(base: BaseLayout, emit: Callable[[AgentEvent], None], delay: float = 0.0) -> State:
-    emit(AgentEvent(agent="System", type="system", content=f"Run started on base '{base.name}'"))
-    final = build_graph(emit, delay).invoke({"base": base, "round": 0, "issues": []})
-    emit(AgentEvent(agent="System", type="system", content="Run finished"))
+def run_battle(inputs: State, ctx: Ctx, control: Control | None = None, delay: float = 0.0) -> State:
+    ctx.say("System", "system", "War room session started"
+            + (" (Gemini on)" if ctx.llm is not None else " (deterministic mode: no Gemini key)"))
+    init: State = {"round": 0, "issues": [], "excluded": [], "rules": [], **inputs}
+    final = build_graph(ctx, control, delay).invoke(init, {"recursion_limit": 30})
+    ctx.say("System", "system", f"Session finished. LLM tokens used: {ctx.tokens()}")
     return final

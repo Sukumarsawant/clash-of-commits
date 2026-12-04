@@ -1,0 +1,232 @@
+{
+  "_note": "Preloaded attack strategies. army_ref/spells_ref are counts for a 320-space army and 11 spell slots; they are scaled to the attacker's capacity. counters: logit change per enemy building of that type. path: which damage map (air/ground) the main push walks through. Placeholders in phases: {entry} {first_target} {cc} {core} {inferno} {scattershot} {eagle} {air_defense} {funnel_left} {funnel_right}.",
+  "tactics": [
+    {
+      "id": "qc_lalo", "name": "Queen Charge LaLo", "style": "air", "path": "air", "air_weight": 0.75, "min_th": 10, "base_strength": 0.35,
+      "heroes_required": ["Archer Queen"], "heroes_used": ["Archer Queen", "Barbarian King", "Grand Warden", "Royal Champion"],
+      "siege": ["Stone Slammer", "Battle Blimp", "Wall Wrecker"],
+      "army_ref": {"Healer": 4, "Lava Hound": 2, "Balloon": 28, "Baby Dragon": 3, "Minion": 17},
+      "core": ["Lava Hound", "Balloon", "Healer"], "filler": "Minion",
+      "spells_ref": {"Rage Spell": 2, "Haste Spell": 4, "Freeze Spell": 2, "Poison Spell": 1},
+      "counters": {"Scattershot": -0.12, "AirSweeper": -0.08, "InfernoTower": -0.04},
+      "phases": [
+        {"t": 0,   "text": "Queen + Healers charge in from the {entry} side, aiming at {first_target}."},
+        {"t": 15,  "text": "Rage the Queen as she reaches {first_target}; keep Healers on her."},
+        {"t": 45,  "text": "Pull and Poison Clan Castle troops at {cc}."},
+        {"t": 60,  "text": "Lava Hounds onto {air_defense}, then Balloons in a line behind them from {funnel_left} to {funnel_right}."},
+        {"t": 75,  "text": "Freeze {scattershot} as the Balloons enter its range; Haste the Balloon wave into {core}."},
+        {"t": 100, "text": "King, Warden and Royal Champion clean up the far side; Warden ability when the Balloons reach {inferno}."},
+        {"t": 150, "text": "Send Minions to the last buildings before the timer runs out."}
+      ],
+      "spell_plan": [
+        {"spell": "Rage Spell", "target": "first_target", "t": 15},
+        {"spell": "Poison Spell", "target": "cc", "t": 45},
+        {"spell": "Freeze Spell", "target": "scattershot", "t": 75},
+        {"spell": "Haste Spell", "target": "path_mid", "t": 80},
+        {"spell": "Rage Spell", "target": "core", "t": 95}
+      ]
+    },
+    {
+      "id": "qc_hybrid", "name": "Queen Charge Hybrid (Hogs + Miners)", "style": "ground", "path": "ground", "air_weight": 0.2, "min_th": 10, "base_strength": 0.4,
+      "heroes_required": ["Archer Queen"], "heroes_used": ["Archer Queen", "Barbarian King", "Grand Warden", "Royal Champion"],
+      "siege": ["Log Launcher", "Siege Barracks", "Wall Wrecker"],
+      "army_ref": {"Healer": 4, "Hog Rider": 22, "Miner": 22, "Wall Breaker": 6, "Archer": 10},
+      "core": ["Hog Rider", "Miner", "Healer"], "filler": "Archer",
+      "spells_ref": {"Rage Spell": 2, "Healing Spell": 2, "Freeze Spell": 2, "Poison Spell": 1},
+      "counters": {"BombTower": -0.08, "EagleArtillery": -0.1, "Monolith": -0.05},
+      "phases": [
+        {"t": 0,   "text": "Wall Breakers open the {entry} side; Queen + 4 Healers walk in toward {first_target}."},
+        {"t": 15,  "text": "Rage the Queen when she reaches {first_target}."},
+        {"t": 45,  "text": "Poison the Clan Castle troops at {cc}."},
+        {"t": 60,  "text": "Hogs and Miners in a line between {funnel_left} and {funnel_right}, heading for {core}."},
+        {"t": 75,  "text": "Freeze {inferno} as the pack enters its range; Heal the Hogs near Bomb Towers."},
+        {"t": 100, "text": "King, Warden (ability on the main pack) and Royal Champion clean up the far side."},
+        {"t": 150, "text": "Watch the timer and send leftovers to the last buildings."}
+      ],
+      "spell_plan": [
+        {"spell": "Rage Spell", "target": "first_target", "t": 15},
+        {"spell": "Poison Spell", "target": "cc", "t": 45},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 75},
+        {"spell": "Healing Spell", "target": "path_mid", "t": 80},
+        {"spell": "Rage Spell", "target": "core", "t": 95}
+      ]
+    },
+    {
+      "id": "edrag_spam", "name": "Electro Dragon Spam", "style": "air", "path": "air", "air_weight": 0.9, "min_th": 11, "base_strength": 0.0,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+      "siege": ["Battle Blimp", "Stone Slammer", "Wall Wrecker"],
+      "army_ref": {"Electro Dragon": 9, "Balloon": 6, "Archer": 20},
+      "core": ["Electro Dragon"], "filler": "Archer",
+      "spells_ref": {"Rage Spell": 3, "Freeze Spell": 3, "Haste Spell": 2},
+      "counters": {"InfernoTower": -0.08, "Scattershot": -0.06, "AirSweeper": -0.04},
+      "phases": [
+        {"t": 0,   "text": "Heroes and Siege make the funnel at {funnel_left} and {funnel_right}."},
+        {"t": 20,  "text": "Electro Dragons in a line along the {entry} side; Balloons behind on {air_defense}."},
+        {"t": 45,  "text": "Rage the Dragons as the chain reaches the first ring of buildings."},
+        {"t": 70,  "text": "Freeze {inferno} and {scattershot} as the Dragons enter."},
+        {"t": 100, "text": "Rage into {core}; Warden ability if the Dragons drop low."},
+        {"t": 150, "text": "Archers clean up the last buildings."}
+      ],
+      "spell_plan": [
+        {"spell": "Rage Spell", "target": "path_mid", "t": 45},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 70},
+        {"spell": "Freeze Spell", "target": "scattershot", "t": 72},
+        {"spell": "Rage Spell", "target": "core", "t": 100}
+      ]
+    },
+    {
+      "id": "mass_dragon", "name": "Mass Dragons", "style": "air", "path": "air", "air_weight": 0.9, "min_th": 7, "base_strength": -0.4,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden"],
+      "siege": ["Stone Slammer", "Battle Blimp"],
+      "army_ref": {"Dragon": 12, "Balloon": 10, "Baby Dragon": 3},
+      "core": ["Dragon"], "filler": "Balloon",
+      "spells_ref": {"Rage Spell": 3, "Freeze Spell": 3, "Haste Spell": 2},
+      "counters": {"AirDefense": -0.05, "Scattershot": -0.1, "InfernoTower": -0.06},
+      "phases": [
+        {"t": 0,   "text": "Baby Dragons funnel at {funnel_left} and {funnel_right}."},
+        {"t": 20,  "text": "Dragons in a line along the {entry} side; Balloons on {air_defense}."},
+        {"t": 60,  "text": "Rage the Dragons as they meet {air_defense}; Freeze {inferno}."},
+        {"t": 100, "text": "Rage into {core}; Heroes clean up the edges."}
+      ],
+      "spell_plan": [
+        {"spell": "Rage Spell", "target": "air_defense", "t": 60},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 65},
+        {"spell": "Rage Spell", "target": "core", "t": 100}
+      ]
+    },
+    {
+      "id": "dragon_rider_rockets", "name": "Dragon Riders + Rocket Balloons", "style": "air", "path": "air", "air_weight": 0.85, "min_th": 13, "base_strength": 0.2,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+      "siege": ["Battle Blimp", "Stone Slammer"],
+      "army_ref": {"Dragon Rider": 9, "Rocket Balloon": 10, "Archer": 15},
+      "core": ["Dragon Rider", "Rocket Balloon"], "filler": "Archer",
+      "spells_ref": {"Rage Spell": 3, "Freeze Spell": 3, "Invisibility Spell": 2},
+      "counters": {"Scattershot": -0.1, "AirSweeper": -0.06, "Monolith": -0.04},
+      "phases": [
+        {"t": 0,   "text": "Heroes take out {air_defense} on the {entry} side and make the funnel."},
+        {"t": 25,  "text": "Dragon Riders in a line along the {entry} side."},
+        {"t": 40,  "text": "Rocket Balloons behind the Riders, aimed at {scattershot}."},
+        {"t": 70,  "text": "Freeze {scattershot} and {inferno}; Rage the main pack."},
+        {"t": 110, "text": "Invisibility on the Riders when they reach {core}."}
+      ],
+      "spell_plan": [
+        {"spell": "Freeze Spell", "target": "scattershot", "t": 70},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 72},
+        {"spell": "Rage Spell", "target": "path_mid", "t": 75},
+        {"spell": "Invisibility Spell", "target": "core", "t": 110}
+      ]
+    },
+    {
+      "id": "root_rider_smash", "name": "Root Rider Smash", "style": "ground", "path": "ground", "air_weight": 0.1, "min_th": 15, "base_strength": 0.45,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion", "Minion Prince"],
+      "siege": ["Battle Drill", "Wall Wrecker", "Siege Barracks"],
+      "army_ref": {"Root Rider": 10, "Druid": 4, "Valkyrie": 7},
+      "core": ["Root Rider"], "filler": "Valkyrie",
+      "spells_ref": {"Rage Spell": 2, "Freeze Spell": 3, "Earthquake Spell": 4},
+      "counters": {"Monolith": -0.12, "InfernoTower": -0.06, "EagleArtillery": -0.06},
+      "phases": [
+        {"t": 0,   "text": "Earthquake the walls on the {entry} side toward {first_target}."},
+        {"t": 10,  "text": "Root Riders in one pack at the {entry} side, Druids behind them."},
+        {"t": 30,  "text": "Valkyries and Heroes on {funnel_left} and {funnel_right} to keep the funnel."},
+        {"t": 60,  "text": "Rage the pack and Freeze {inferno} as it enters the core."},
+        {"t": 90,  "text": "Freeze {eagle} or {scattershot} if the pack slows down; push to {core}."}
+      ],
+      "spell_plan": [
+        {"spell": "Earthquake Spell", "target": "first_target", "t": 0},
+        {"spell": "Rage Spell", "target": "path_mid", "t": 60},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 62},
+        {"spell": "Freeze Spell", "target": "eagle", "t": 90}
+      ]
+    },
+    {
+      "id": "yeti_smash", "name": "Yeti Smash", "style": "ground", "path": "ground", "air_weight": 0.15, "min_th": 12, "base_strength": 0.15,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+      "siege": ["Siege Barracks", "Wall Wrecker"],
+      "army_ref": {"Yeti": 10, "Wizard": 20, "Wall Breaker": 10, "Ice Golem": 2, "Archer": 10},
+      "core": ["Yeti"], "filler": "Wizard",
+      "spells_ref": {"Rage Spell": 3, "Freeze Spell": 2, "Jump Spell": 1, "Poison Spell": 1},
+      "counters": {"BombTower": -0.08, "Monolith": -0.08, "EagleArtillery": -0.08},
+      "phases": [
+        {"t": 0,   "text": "Ice Golems and Wizards clear the funnel at {funnel_left} and {funnel_right}."},
+        {"t": 25,  "text": "Wall Breakers then Yetis into the {entry} side toward {first_target}."},
+        {"t": 45,  "text": "Jump into the core and Rage the Yetis; Poison {cc}."},
+        {"t": 70,  "text": "Freeze {inferno} and {eagle} when the Yetis reach them."},
+        {"t": 100, "text": "Heroes and Wizards clean up toward {core}."}
+      ],
+      "spell_plan": [
+        {"spell": "Jump Spell", "target": "path_mid", "t": 45},
+        {"spell": "Rage Spell", "target": "path_mid", "t": 46},
+        {"spell": "Poison Spell", "target": "cc", "t": 50},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 70},
+        {"spell": "Freeze Spell", "target": "eagle", "t": 72}
+      ]
+    },
+    {
+      "id": "super_archer_blimp", "name": "Super Archer Blimp + Electro Titans", "style": "ground", "path": "ground", "air_weight": 0.3, "min_th": 14, "base_strength": 0.3,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+      "siege": ["Battle Blimp"],
+      "army_ref": {"Super Archer": 10, "Electro Titan": 4, "Wall Breaker": 8, "Healer": 4},
+      "core": ["Super Archer", "Electro Titan"], "filler": "Wall Breaker",
+      "spells_ref": {"Invisibility Spell": 4, "Rage Spell": 2, "Freeze Spell": 3},
+      "counters": {"Scattershot": -0.08, "AirDefense": -0.03, "Monolith": -0.06},
+      "phases": [
+        {"t": 0,   "text": "Battle Blimp with Super Archers flies from the {entry} side over {core}."},
+        {"t": 10,  "text": "Invisibility on the Super Archers when the Blimp drops them near {core}."},
+        {"t": 30,  "text": "Electro Titans and Heroes on the {entry} side, toward {first_target}."},
+        {"t": 60,  "text": "Freeze {inferno} and {scattershot}; Rage the Titans."},
+        {"t": 110, "text": "Use what is left to clean up the far side."}
+      ],
+      "spell_plan": [
+        {"spell": "Invisibility Spell", "target": "core", "t": 10},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 60},
+        {"spell": "Freeze Spell", "target": "scattershot", "t": 62},
+        {"spell": "Rage Spell", "target": "path_mid", "t": 65}
+      ]
+    },
+    {
+      "id": "pekka_bowler", "name": "PEKKA Bowler Smash", "style": "ground", "path": "ground", "air_weight": 0.15, "min_th": 10, "base_strength": -0.05,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+      "siege": ["Siege Barracks", "Wall Wrecker"],
+      "army_ref": {"P.E.K.K.A": 4, "Bowler": 20, "Wizard": 10, "Healer": 4, "Archer": 4},
+      "core": ["P.E.K.K.A", "Bowler"], "filler": "Wizard",
+      "spells_ref": {"Rage Spell": 2, "Healing Spell": 2, "Freeze Spell": 2, "Poison Spell": 1},
+      "counters": {"EagleArtillery": -0.1, "Monolith": -0.06, "BombTower": -0.05},
+      "phases": [
+        {"t": 0,   "text": "Wizards clear the funnel at {funnel_left} and {funnel_right}."},
+        {"t": 20,  "text": "PEKKAs and Bowlers in one pack at the {entry} side, Healers behind."},
+        {"t": 50,  "text": "Rage plus Heal on the pack at {first_target}; Poison {cc}."},
+        {"t": 80,  "text": "Freeze {inferno} and {eagle}; push to {core}."},
+        {"t": 120, "text": "Heroes clean up the edges."}
+      ],
+      "spell_plan": [
+        {"spell": "Rage Spell", "target": "first_target", "t": 50},
+        {"spell": "Healing Spell", "target": "first_target", "t": 52},
+        {"spell": "Poison Spell", "target": "cc", "t": 55},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 80},
+        {"spell": "Freeze Spell", "target": "eagle", "t": 82}
+      ]
+    },
+    {
+      "id": "mass_hog", "name": "Mass Hog Riders", "style": "ground", "path": "ground", "air_weight": 0.1, "min_th": 8, "base_strength": -0.3,
+      "heroes_required": [], "heroes_used": ["Barbarian King", "Archer Queen", "Grand Warden"],
+      "siege": ["Log Launcher", "Wall Wrecker"],
+      "army_ref": {"Hog Rider": 40, "Wizard": 10, "Wall Breaker": 10, "Healer": 4, "Archer": 4},
+      "core": ["Hog Rider"], "filler": "Archer",
+      "spells_ref": {"Healing Spell": 4, "Freeze Spell": 2, "Poison Spell": 1},
+      "counters": {"BombTower": -0.15, "EagleArtillery": -0.1, "Scattershot": -0.05},
+      "phases": [
+        {"t": 0,   "text": "Pull Clan Castle troops at {cc} with one Hog and kill them with Wizards plus Poison."},
+        {"t": 30,  "text": "Hogs in groups of 5 around the {entry} side, from {funnel_left} to {funnel_right}."},
+        {"t": 50,  "text": "Heal the Hogs in the Bomb Tower and Wizard Tower zones."},
+        {"t": 70,  "text": "Freeze {inferno} and {eagle}."},
+        {"t": 100, "text": "Heroes take the core at {core}."}
+      ],
+      "spell_plan": [
+        {"spell": "Poison Spell", "target": "cc", "t": 0},
+        {"spell": "Healing Spell", "target": "path_mid", "t": 50},
+        {"spell": "Freeze Spell", "target": "inferno", "t": 70},
+        {"spell": "Freeze Spell", "target": "eagle", "t": 72}
+      ]
+    }
+  ]
+}

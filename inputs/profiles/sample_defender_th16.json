@@ -1,0 +1,14 @@
+{
+  "_synthetic": "Hand-written in the shape of GET /v1/players/{tag}. The API gives the defender's TH and heroes, not buildings.",
+  "tag": "#SAMPLEDEF",
+  "name": "Sample Defender",
+  "townHallLevel": 16,
+  "troops": [],
+  "heroes": [
+    {"name": "Barbarian King", "level": 90, "maxLevel": 100, "village": "home"},
+    {"name": "Archer Queen", "level": 92, "maxLevel": 100, "village": "home"},
+    {"name": "Grand Warden", "level": 65, "maxLevel": 75, "village": "home"},
+    {"name": "Royal Champion", "level": 40, "maxLevel": 50, "village": "home"}
+  ],
+  "spells": []
+}

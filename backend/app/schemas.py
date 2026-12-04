@@ -1,9 +1,9 @@
-"""Shared contract. Every agent emits AgentEvents; the dashboard renders them.
+"""Shared contract between agents, API and dashboard.
 
-Layout conventions (borrowed as *ideas* from docs/REFERENCES.md):
-- Defenses carry integer grid tiles (x, y) on a `grid_size` square grid.
-- `BaseLayout.relative_to_town_hall()` gives Town-Hall-relative offsets so layouts
-  compare independent of screen position (idea from JawadAhmadKhan04/COC).
+Grid convention: the home village is a 44x44 tile grid; (x, y) are tile coordinates of a
+building's centre. On screen the grid is isometric: +x goes down-right, +y goes down-left.
+So the low-x edge is the base's top-left side, low-y is top-right, high-x bottom-right,
+high-y bottom-left.
 """
 from __future__ import annotations
 
@@ -12,8 +12,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+GRID = 44
 Mode = Literal["battle", "village"]
-EventType = Literal["thought", "proposal", "critique", "verdict", "system"]
+EventType = Literal["thought", "proposal", "critique", "verdict", "system", "error"]
+Side = Literal["top-left", "top-right", "bottom-right", "bottom-left"]
+SIDES: tuple[Side, ...] = ("top-left", "top-right", "bottom-right", "bottom-left")
 
 
 class AgentEvent(BaseModel):
@@ -21,44 +24,200 @@ class AgentEvent(BaseModel):
     mode: Mode = "battle"
     type: EventType
     content: str
-    rejected: bool = False  # set on critique/verdict events that reject a proposal
+    rejected: bool = False
     round: int = 0
     tokens: int = 0
+    data: dict | None = None
     ts: float = Field(default_factory=time.time)
+
+
+# ---------- base layout ----------
+
+class Calibration(BaseModel):
+    """Maps grid tiles to screenshot pixels (and back) for the overlay."""
+    image_w: int
+    image_h: int
+    origin_x: float  # pixel position of grid point (0, 0)
+    origin_y: float
+    tile_w: float    # pixel width of one tile diamond
+    tile_h: float
+
+    def to_image(self, x: float, y: float) -> tuple[float, float]:
+        return (self.origin_x + (x - y) * self.tile_w / 2, self.origin_y + (x + y) * self.tile_h / 2)
+
+    def to_grid(self, px: float, py: float) -> tuple[float, float]:
+        a = (px - self.origin_x) / (self.tile_w / 2)
+        b = (py - self.origin_y) / (self.tile_h / 2)
+        return ((a + b) / 2, (b - a) / 2)
 
 
 class Defense(BaseModel):
     type: str
-    level: int = Field(ge=0)
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
+    level: int | None = Field(default=None, ge=0)
+    x: float = Field(ge=0, le=GRID)
+    y: float = Field(ge=0, le=GRID)
+    confidence: float = Field(default=1.0, ge=0, le=1)
 
 
 class BaseLayout(BaseModel):
     name: str
-    town_hall: int = Field(ge=1)
-    grid_size: int = 44
+    town_hall: int = Field(ge=1, le=20)
+    grid_size: int = GRID
     defenses: list[Defense] = Field(default_factory=list)
-    synthetic: bool = False  # True for hand-written sample data
+    synthetic: bool = False
+    source: Literal["json", "vision"] = "json"
+    image: str | None = None
+    calibration: Calibration | None = None
 
-    def relative_to_town_hall(self) -> list[tuple[str, int, int]]:
+    def relative_to_town_hall(self) -> list[tuple[str, float, float]]:
         th = next((d for d in self.defenses if d.type == "TownHall"), None)
         if th is None:
             return [(d.type, d.x, d.y) for d in self.defenses]
         return [(d.type, d.x - th.x, d.y - th.y) for d in self.defenses]
 
 
+# ---------- attacker ----------
+
+class Unit(BaseModel):
+    name: str
+    level: int | None = None
+    max_level: int | None = None
+
+
+class Armory(BaseModel):
+    """What the attacker can bring: from the CoC API, a saved profile, or a custom army."""
+    source: Literal["api", "cache", "file", "custom"]
+    name: str = ""
+    tag: str | None = None
+    town_hall: int
+    troops: dict[str, Unit] = Field(default_factory=dict)
+    spells: dict[str, Unit] = Field(default_factory=dict)
+    heroes: dict[str, Unit] = Field(default_factory=dict)
+    sieges: dict[str, Unit] = Field(default_factory=dict)
+    capacity_troops: int
+    capacity_spells: int
+    fixed_army: dict[str, int] | None = None   # custom army: use exactly this
+    fixed_spells: dict[str, int] | None = None
+    fixed_siege: str | None = None
+
+
+# ---------- analysis + plans ----------
+
+class Point(BaseModel):
+    x: float
+    y: float
+
+
+class Threat(BaseModel):
+    type: str
+    x: float
+    y: float
+    targets: str
+    range_min: float
+    range_max: float
+    dps: float
+
+
+class Analysis(BaseModel):
+    town_hall: int
+    air_total: float
+    ground_total: float
+    air_share: float  # air-only / (air-only + ground-only) defense dps; ~0.66 is typical
+    counts: dict[str, int]
+    sides: dict[str, dict[str, float]]
+    weakest_side: dict[str, str]
+    key_threats: list[Threat]
+    core: Point
+    cc: Point | None = None
+    cc_central: bool = False
+    extents: list[float]  # minx, miny, maxx, maxy
+    mean_air: float
+    mean_ground: float
+    air_grid: list[list[float]]
+    ground_grid: list[list[float]]
+    unknown_types: list[str] = Field(default_factory=list)
+
+
+class SpellDrop(BaseModel):
+    spell: str
+    x: float
+    y: float
+    t: int
+    why: str
+
+
+class Phase(BaseModel):
+    t: int
+    text: str
+
+
+class Scenario(BaseModel):
+    id: str
+    name: str
+    style: str
+    path: str
+    army: dict[str, int]
+    spells: dict[str, int]
+    heroes: list[str]
+    siege: str | None = None
+    housing: int
+    spell_housing: int
+    capacity_troops: int
+    capacity_spells: int
+    entry_side: str
+    entry_point: Point
+    funnel: list[Point]
+    spell_drops: list[SpellDrop]
+    phases: list[Phase]
+    availability: float
+    p3: float
+    p2: float
+    reasons: list[str]
+    missing: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    notes: str = ""
+    memory: dict | None = None
+
+
+class Issue(BaseModel):
+    scenario: str
+    severity: Literal["block", "warn"]
+    message: str
+    source: Literal["rules", "llm"] = "rules"
+
+
+class RunRequest(BaseModel):
+    layout_file: str | None = None      # inputs/layouts/<name>
+    image_file: str | None = None       # inputs/bases/<name>  (read by Gemini vision)
+    layout: BaseLayout | None = None
+    attacker_tag: str | None = None     # official API
+    attacker_file: str | None = None    # inputs/profiles/<name>
+    custom_army_file: str | None = None  # inputs/armies/<name>
+    custom_army: dict | None = None
+    defender_tag: str | None = None
+    defender_file: str | None = None
+    rules: list[str] = Field(default_factory=list)
+
+
+class OutcomeRequest(BaseModel):
+    scenario_id: str
+    stars: int = Field(ge=0, le=3)
+    destruction: float = Field(ge=0, le=100)
+    notes: str = ""
+
+
+# ---------- village mode (next phase) ----------
+
 class UpgradeItem(BaseModel):
     what: str
     builder: int | None = None
-    start: str | None = None  # ISO 8601
+    start: str | None = None
     end: str | None = None
 
 
 class Plan(BaseModel):
-    mode: Mode = "battle"
+    mode: Mode = "village"
     summary: str = ""
-    steps: list[str] = Field(default_factory=list)
     items: list[UpgradeItem] = Field(default_factory=list)
     approved: bool = False
     issues: list[str] = Field(default_factory=list)

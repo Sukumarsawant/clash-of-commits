@@ -38,3 +38,23 @@ def test_error_mapping(status, exc):
 def test_missing_key():
     with pytest.raises(coc_api.CocAuthError):
         coc_api.get_player("#2PP", api_key="")
+
+
+def test_403_includes_api_reason():
+    c, _ = client(403, {"reason": "accessDenied.invalidIp", "message": "Invalid authorization: IP not allowed"})
+    with pytest.raises(coc_api.CocAuthError, match="IP not allowed"):
+        coc_api.get_player("#2PP", api_key="k", client=c)
+
+
+def test_cached_fallback_when_api_fails():
+    ok, _ = client(200, {"name": "Bob", "townHallLevel": 16})
+    assert coc_api.get_player_cached("#2PP", api_key="k", client=ok) == ({"name": "Bob", "townHallLevel": 16}, "api")
+    down, _ = client(500)
+    assert coc_api.get_player_cached("#2PP", api_key="k", client=down)[1] == "cache"
+    with pytest.raises(coc_api.CocApiError):
+        coc_api.get_player_cached("#9QQ", api_key="k", client=down)
+
+
+def test_bad_tag():
+    with pytest.raises(ValueError):
+        coc_api.encode_tag("#")

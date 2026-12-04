@@ -1,10 +1,13 @@
-"""Thin client for the official Clash of Clans API (read-only).
+"""Read-only client for the official Clash of Clans API.
 
-Only `GET /v1/players/{tag}` is implemented. Auth is `Authorization: Bearer <key>`;
-the key is bound to the caller's public IP (403 usually means wrong key or IP).
+Only `GET /v1/players/{tag}` is used. It returns TH level, troops, spells, heroes and hero
+equipment with levels. It does NOT return buildings, defense levels or base layouts:
+those come from the screenshot (vision.py).
+Auth is `Authorization: Bearer <key>`; the key only works from the IPs you listed for it.
 """
 from __future__ import annotations
 
+import json
 from urllib.parse import quote
 
 import httpx
@@ -34,18 +37,30 @@ class CocRateLimited(CocApiError):
     kind = "rate_limited"
 
 
+def clean_tag(tag: str) -> str:
+    clean = tag.strip().upper().lstrip("#").replace("O", "0")  # tags never contain the letter O
+    if not clean or not clean.isalnum():
+        raise ValueError(f"invalid player tag: {tag!r}")
+    return clean
+
+
 def encode_tag(tag: str) -> str:
-    """'#2PP' / '2pp' -> '%232PP' (the '#' must be URL-encoded)."""
-    clean = tag.strip().upper().lstrip("#")
-    if not clean:
-        raise ValueError("empty player tag")
-    return quote("#" + clean, safe="")
+    """'#2pp' / '2PP' -> '%232PP' (the '#' must be URL-encoded)."""
+    return quote("#" + clean_tag(tag), safe="")
+
+
+def _api_message(resp: httpx.Response) -> str:
+    try:
+        body = resp.json()
+        return body.get("message") or body.get("reason") or ""
+    except ValueError:
+        return ""
 
 
 def get_player(tag: str, *, api_key: str | None = None, client: httpx.Client | None = None) -> dict:
     key = api_key if api_key is not None else config.COC_API_KEY
     if not key:
-        raise CocAuthError("COC_API_KEY is not set")
+        raise CocAuthError("COC_API_KEY is not set (backend/.env)")
     url = f"{BASE_URL}/players/{encode_tag(tag)}"
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     own = client is None
@@ -59,10 +74,26 @@ def get_player(tag: str, *, api_key: str | None = None, client: httpx.Client | N
             client.close()
     if resp.status_code == 200:
         return resp.json()
+    detail = _api_message(resp)
     if resp.status_code == 403:
-        raise CocAuthError("403: invalid API key or request IP not whitelisted for this key", 403)
+        raise CocAuthError("403: key invalid or this IP is not allowed for the key. " + detail, 403)
     if resp.status_code == 404:
         raise CocNotFound(f"404: player {tag} not found", 404)
     if resp.status_code == 429:
         raise CocRateLimited("429: rate limited by CoC API, slow down", 429)
-    raise CocApiError(f"unexpected status {resp.status_code}", resp.status_code)
+    raise CocApiError(f"unexpected status {resp.status_code}. {detail}", resp.status_code)
+
+
+def get_player_cached(tag: str, **kw) -> tuple[dict, str]:
+    """Live call, saved to data/cache; if the API fails, fall back to the last saved copy.
+    Returns (player_json, "api" | "cache")."""
+    path = config.CACHE_DIR / "players" / f"{clean_tag(tag)}.json"
+    try:
+        data = get_player(tag, **kw)
+    except CocApiError:
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8")), "cache"
+        raise
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    return data, "api"

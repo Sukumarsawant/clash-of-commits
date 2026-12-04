@@ -1,0 +1,168 @@
+{
+ "name": "anti_air_th16",
+ "town_hall": 16,
+ "synthetic": true,
+ "_note": "Synthetic TH16. Strong spread anti-air (4 AD, 2 Scattershot, 2 Sweeper); ground-only defenses packed on the top half. Expect a ground attack to be recommended.",
+ "defenses": [
+  {
+   "type": "TownHall",
+   "x": 22.0,
+   "y": 22.0
+  },
+  {
+   "type": "InfernoTower",
+   "x": 27.0,
+   "y": 25.0
+  },
+  {
+   "type": "Scattershot",
+   "x": 22.0,
+   "y": 27.5
+  },
+  {
+   "type": "InfernoTower",
+   "x": 17.0,
+   "y": 25.0
+  },
+  {
+   "type": "Scattershot",
+   "x": 17.0,
+   "y": 19.0
+  },
+  {
+   "type": "Monolith",
+   "x": 22.0,
+   "y": 16.5
+  },
+  {
+   "type": "ClanCastle",
+   "x": 27.0,
+   "y": 19.0
+  },
+  {
+   "type": "AirDefense",
+   "x": 31.5,
+   "y": 26.0
+  },
+  {
+   "type": "WizardTower",
+   "x": 26.0,
+   "y": 31.5
+  },
+  {
+   "type": "AirDefense",
+   "x": 18.0,
+   "y": 31.5
+  },
+  {
+   "type": "WizardTower",
+   "x": 12.5,
+   "y": 26.0
+  },
+  {
+   "type": "AirDefense",
+   "x": 12.5,
+   "y": 18.0
+  },
+  {
+   "type": "WizardTower",
+   "x": 18.0,
+   "y": 12.5
+  },
+  {
+   "type": "AirDefense",
+   "x": 26.0,
+   "y": 12.5
+  },
+  {
+   "type": "WizardTower",
+   "x": 31.5,
+   "y": 18.0
+  },
+  {
+   "type": "AirSweeper",
+   "x": 36.5,
+   "y": 22.0
+  },
+  {
+   "type": "AirSweeper",
+   "x": 32.5,
+   "y": 32.5
+  },
+  {
+   "type": "XBow",
+   "x": 22.0,
+   "y": 36.5
+  },
+  {
+   "type": "XBow",
+   "x": 11.5,
+   "y": 32.5
+  },
+  {
+   "type": "EagleArtillery",
+   "x": 7.5,
+   "y": 22.0
+  },
+  {
+   "type": "HiddenTesla",
+   "x": 11.5,
+   "y": 11.5
+  },
+  {
+   "type": "HiddenTesla",
+   "x": 22.0,
+   "y": 7.5
+  },
+  {
+   "type": "XBow",
+   "x": 32.5,
+   "y": 11.5
+  },
+  {
+   "type": "Cannon",
+   "x": 4.0,
+   "y": 18.0
+  },
+  {
+   "type": "Cannon",
+   "x": 10.0,
+   "y": 8.0
+  },
+  {
+   "type": "Cannon",
+   "x": 21.0,
+   "y": 4.0
+  },
+  {
+   "type": "Cannon",
+   "x": 33.0,
+   "y": 8.0
+  },
+  {
+   "type": "Cannon",
+   "x": 39.0,
+   "y": 18.0
+  },
+  {
+   "type": "BombTower",
+   "x": 7.0,
+   "y": 16.0
+  },
+  {
+   "type": "BombTower",
+   "x": 36.0,
+   "y": 16.0
+  },
+  {
+   "type": "ArcherTower",
+   "x": 31.0,
+   "y": 38.0
+  },
+  {
+   "type": "ArcherTower",
+   "x": 12.0,
+   "y": 38.0
+  }
+ ]
+}

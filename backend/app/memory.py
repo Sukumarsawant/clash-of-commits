@@ -1,0 +1,110 @@
+"""SQLite memory: runs, suggested scenarios, and real outcomes reported by the player."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import closing
+
+from app import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created REAL NOT NULL,
+  base_name TEXT, defender_th INTEGER, attacker TEXT, attacker_th INTEGER,
+  approved INTEGER NOT NULL, rules TEXT, briefing TEXT,
+  layout TEXT, analysis_summary TEXT
+);
+CREATE TABLE IF NOT EXISTS suggestions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES runs(id),
+  rank INTEGER NOT NULL, tactic_id TEXT NOT NULL, name TEXT,
+  p3 REAL, p2 REAL, entry_side TEXT,
+  army TEXT, spells TEXT, scenario TEXT
+);
+CREATE TABLE IF NOT EXISTS outcomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES runs(id),
+  tactic_id TEXT NOT NULL, defender_th INTEGER,
+  stars INTEGER NOT NULL, destruction REAL NOT NULL, notes TEXT, created REAL NOT NULL
+);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def save_run(*, base_name: str, defender_th: int, attacker: str, attacker_th: int, approved: bool,
+             rules: list[str], briefing: str, layout: dict, analysis_summary: dict,
+             scenarios: list[dict]) -> int:
+    with closing(connect()) as c, c:
+        cur = c.execute(
+            "INSERT INTO runs (created, base_name, defender_th, attacker, attacker_th, approved, rules,"
+            " briefing, layout, analysis_summary) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (time.time(), base_name, defender_th, attacker, attacker_th, int(approved), json.dumps(rules),
+             briefing, json.dumps(layout), json.dumps(analysis_summary)))
+        run_id = cur.lastrowid
+        for i, s in enumerate(scenarios):
+            c.execute(
+                "INSERT INTO suggestions (run_id, rank, tactic_id, name, p3, p2, entry_side, army, spells, scenario)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (run_id, i + 1, s["id"], s["name"], s["p3"], s["p2"], s["entry_side"],
+                 json.dumps(s["army"]), json.dumps(s["spells"]), json.dumps(s)))
+        return run_id
+
+
+def record_outcome(run_id: int, tactic_id: str, stars: int, destruction: float, notes: str = "") -> None:
+    with closing(connect()) as c, c:
+        row = c.execute("SELECT defender_th FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        ok = c.execute("SELECT 1 FROM suggestions WHERE run_id=? AND tactic_id=?", (run_id, tactic_id)).fetchone()
+        if ok is None:
+            raise ValueError(f"tactic {tactic_id} was not suggested in run {run_id}")
+        c.execute("INSERT INTO outcomes (run_id, tactic_id, defender_th, stars, destruction, notes, created)"
+                  " VALUES (?,?,?,?,?,?,?)",
+                  (run_id, tactic_id, row["defender_th"], stars, destruction, notes, time.time()))
+
+
+def tactic_stats(tactic_id: str, defender_th: int) -> dict:
+    with closing(connect()) as c:
+        rows = c.execute("SELECT stars FROM outcomes WHERE tactic_id=? AND defender_th=? ORDER BY created",
+                         (tactic_id, defender_th)).fetchall()
+    stars = [r["stars"] for r in rows]
+    if not stars:
+        return {"n": 0}
+    return {"n": len(stars), "th": defender_th, "avg_stars": sum(stars) / len(stars),
+            "three_stars": sum(s == 3 for s in stars), "two_plus": sum(s >= 2 for s in stars),
+            "last_stars": stars[-1]}
+
+
+def list_runs(limit: int = 20) -> list[dict]:
+    with closing(connect()) as c:
+        rows = c.execute(
+            "SELECT r.id, r.created, r.base_name, r.defender_th, r.attacker, r.approved,"
+            " (SELECT name FROM suggestions s WHERE s.run_id=r.id AND s.rank=1) AS top_tactic,"
+            " (SELECT stars FROM outcomes o WHERE o.run_id=r.id ORDER BY o.created DESC LIMIT 1) AS stars"
+            " FROM runs r ORDER BY r.id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_run(run_id: int) -> dict | None:
+    with closing(connect()) as c:
+        r = c.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        if r is None:
+            return None
+        sugg = c.execute("SELECT scenario FROM suggestions WHERE run_id=? ORDER BY rank", (run_id,)).fetchall()
+        outs = c.execute("SELECT tactic_id, stars, destruction, notes, created FROM outcomes WHERE run_id=?",
+                         (run_id,)).fetchall()
+    d = dict(r)
+    for k in ("rules", "layout", "analysis_summary"):
+        d[k] = json.loads(d[k]) if d[k] else None
+    d["scenarios"] = [json.loads(s["scenario"]) for s in sugg]
+    d["outcomes"] = [dict(o) for o in outs]
+    return d

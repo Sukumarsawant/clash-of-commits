@@ -1,0 +1,25 @@
+{
+  "_note": "APPROXIMATE planning values, not exact game stats. range = [min, max] in tiles from the building centre; dps = rough high-level damage per second (single target equivalent). Verify against the Clash of Clans wiki before tuning. Missing: TH17 buildings (e.g. Firespitter, Multi-Gear Tower, Inferno Artillery).",
+  "defenses": {
+    "TownHall":         {"footprint": 4, "range": [0, 7],    "targets": "both",   "dps": 120, "armed_from_th": 12, "aliases": ["th", "town hall", "townhall"]},
+    "ClanCastle":       {"footprint": 3, "range": [0, 12],   "targets": "both",   "dps": 150, "cc": true, "key": true, "aliases": ["cc", "clan castle"]},
+    "Cannon":           {"footprint": 3, "range": [0, 9],    "targets": "ground", "dps": 170},
+    "ArcherTower":      {"footprint": 3, "range": [0, 10],   "targets": "both",   "dps": 150, "aliases": ["archer tower"]},
+    "MultiArcherTower": {"footprint": 3, "range": [0, 10],   "targets": "both",   "dps": 280, "aliases": ["multi archer tower", "multi-archer tower"]},
+    "RicochetCannon":   {"footprint": 3, "range": [0, 9],    "targets": "ground", "dps": 260, "aliases": ["ricochet cannon"]},
+    "Mortar":           {"footprint": 3, "range": [4, 11],   "targets": "ground", "dps": 35,  "splash": true},
+    "AirDefense":       {"footprint": 3, "range": [0, 10],   "targets": "air",    "dps": 900, "key": true, "aliases": ["air defense", "air defence", "ad"]},
+    "WizardTower":      {"footprint": 3, "range": [0, 7],    "targets": "both",   "dps": 95,  "splash": true, "aliases": ["wizard tower", "wiz tower"]},
+    "AirSweeper":       {"footprint": 2, "range": [1, 15],   "targets": "air",    "dps": 0,   "pushback": true, "key": true, "aliases": ["air sweeper"]},
+    "HiddenTesla":      {"footprint": 2, "range": [0, 7],    "targets": "both",   "dps": 150, "aliases": ["hidden tesla", "tesla"]},
+    "BombTower":        {"footprint": 3, "range": [0, 6],    "targets": "ground", "dps": 120, "splash": true, "aliases": ["bomb tower"]},
+    "XBow":             {"footprint": 3, "range": [0, 11.5], "targets": "both",   "dps": 230, "aliases": ["x-bow", "xbow", "x bow", "crossbow"]},
+    "InfernoTower":     {"footprint": 2, "range": [0, 9],    "targets": "both",   "dps": 600, "key": true, "aliases": ["inferno tower", "inferno"]},
+    "EagleArtillery":   {"footprint": 4, "range": [7, 50],   "targets": "ground", "dps": 150, "splash": true, "key": true, "aliases": ["eagle artillery", "eagle"]},
+    "Scattershot":      {"footprint": 3, "range": [3, 10],   "targets": "both",   "dps": 200, "splash": true, "key": true, "aliases": ["scatter shot", "scatter"]},
+    "Monolith":         {"footprint": 3, "range": [0, 11],   "targets": "both",   "dps": 400, "key": true},
+    "SpellTower":       {"footprint": 2, "range": [0, 6],    "targets": "both",   "dps": 0,   "aliases": ["spell tower"]},
+    "BuilderHut":       {"footprint": 2, "range": [0, 7],    "targets": "both",   "dps": 80,  "armed_from_th": 14, "aliases": ["builder hut", "builders hut", "builder's hut"]}
+  },
+  "other_footprints": {"GoldStorage": 3, "ElixirStorage": 3, "DarkElixirStorage": 3}
+}

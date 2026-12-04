@@ -1,26 +1,72 @@
 from fastapi.testclient import TestClient
 
-from app import config, main
+from app import main
+
+BODY = {"layout_file": "anti_ground_th16.json", "attacker_file": "sample_attacker_th16.json",
+        "defender_file": "sample_defender_th16.json"}
 
 
-def test_health():
-    assert TestClient(main.app).get("/health").json() == {"status": "ok"}
+def client():
+    return TestClient(main.app)
 
 
-def test_run_streams_events_over_ws(monkeypatch):
-    monkeypatch.setattr(config, "STEP_DELAY", 0)
-    with TestClient(main.app) as client:
-        with client.websocket_connect("/ws") as ws:
-            r = client.post("/run")
-            assert r.status_code == 200 and r.json()["approved"] is True
-            events = [ws.receive_json() for _ in range(r.json()["events"])]
-    assert [e["agent"] for e in events][0] == "System"
-    assert sum(1 for e in events if e["rejected"]) == 1
+def test_health_status_inputs():
+    c = client()
+    assert c.get("/health").json() == {"status": "ok"}
+    st = c.get("/status").json()
+    assert st["gemini"] is False and st["coc_api"] is False and "key" not in str(st).lower().replace("_key", "")
+    inp = c.get("/inputs").json()
+    assert "anti_air_th16.json" in inp["layouts"] and "sample_attacker_th16.json" in inp["profiles"]
 
 
-def test_run_unknown_base():
-    assert TestClient(main.app).post("/run?base=nope").status_code == 404
+def test_run_streams_events_and_returns_scenarios():
+    with client() as c, c.websocket_connect("/ws") as ws:
+        r = c.post("/run", json={**BODY, "rules": ["no air attacks"]})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        events = [ws.receive_json() for _ in range(body["events"])]
+    assert body["approved"] and body["scenarios"] and body["run_id"]
+    assert sum(e["rejected"] for e in events) == 1
+    assert events[1]["agent"] == "Scout" and "analysis" in events[1]["data"]
 
 
-def test_run_rejects_path_traversal():
-    assert TestClient(main.app).post("/run?base=..%2Fx").status_code == 400
+def test_outcome_roundtrip_and_validation():
+    c = client()
+    body = c.post("/run", json=BODY).json()
+    sid = body["scenarios"][0]["id"]
+    ok = c.post(f"/runs/{body['run_id']}/outcome", json={"scenario_id": sid, "stars": 2, "destruction": 87})
+    assert ok.status_code == 200 and ok.json()["stats"]["n"] == 1
+    assert c.post(f"/runs/{body['run_id']}/outcome",
+                  json={"scenario_id": "not_suggested", "stars": 2, "destruction": 50}).status_code == 400
+    assert c.post("/runs/9999/outcome", json={"scenario_id": sid, "stars": 2, "destruction": 50}).status_code == 404
+    assert c.get("/runs").json()[0]["id"] == body["run_id"]
+
+
+def test_custom_army_run():
+    c = client()
+    r = c.post("/run", json={"layout_file": "anti_air_th16.json", "custom_army_file": "custom_qc_hybrid.json"})
+    assert r.status_code == 200 and r.json()["scenarios"][0]["id"] == "qc_hybrid"
+
+
+def test_bad_inputs(tmp_path, monkeypatch):
+    import shutil
+    from app import config
+    shutil.copytree(config.INPUTS_DIR, tmp_path / "inputs")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
+    c = client()
+    assert c.post("/run", json={"layout_file": "nope.json", "attacker_file": "sample_attacker_th16.json"}).status_code == 404
+    assert c.post("/run", json={"layout_file": "..%2Fx.json", "attacker_file": "a.json"}).status_code == 400
+    assert c.post("/run", json={"layout_file": "anti_air_th16.json"}).status_code == 400  # no attacker
+    # screenshot without a Gemini key -> clear 400, not a crash
+    r = c.post("/upload", files={"file": ("shot.png", b"\x89PNG fake", "image/png")})
+    assert r.status_code == 200
+    r = c.post("/run", json={"image_file": "shot.png", "attacker_file": "sample_attacker_th16.json"})
+    assert r.status_code == 400 and "GEMINI_API_KEY" in r.json()["detail"]
+    assert c.post("/upload", files={"file": ("x.exe", b"MZ", "application/octet-stream")}).status_code == 400
+
+
+def test_upload_lands_in_inputs(tmp_path, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    r = client().post("/upload", files={"file": ("my base!.png", b"\x89PNG", "image/png")})
+    assert r.json()["name"] == "my_base_.png" and (tmp_path / "bases" / "my_base_.png").exists()

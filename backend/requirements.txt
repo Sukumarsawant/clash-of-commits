@@ -1,8 +1,10 @@
-fastapi
+﻿fastapi
 uvicorn[standard]
 langgraph
 google-genai
 httpx
 pydantic>=2
 python-dotenv
+python-multipart
+pillow
 pytest

@@ -1,7 +1,4 @@
-"""Gemini JSON-call wrapper (google-genai). Gemini only; no other provider for now.
-
-Not used by the stub agents yet. Real agents call `call_json(prompt)`.
-"""
+"""Gemini wrapper (google-genai). One LLM object per run, with a per-run token budget."""
 from __future__ import annotations
 
 import json
@@ -9,36 +6,54 @@ import json
 from app import config
 
 
-class LLMUnavailable(RuntimeError):
+class LLMError(RuntimeError):
     pass
 
 
-_used_tokens = 0
+class BudgetExceeded(LLMError):
+    pass
 
 
-def tokens_used() -> int:
-    return _used_tokens
+class GeminiLLM:
+    def __init__(self, api_key: str, model: str, vision_model: str, budget: int):
+        from google import genai  # lazy: tests and key-less runs don't import the SDK
+
+        self._client = genai.Client(api_key=api_key)
+        self.model, self.vision_model, self.budget = model, vision_model, budget
+        self.used = 0
+
+    def json(self, prompt: str, *, system: str | None = None, image: bytes | None = None,
+             mime: str = "image/png", vision: bool = False) -> dict:
+        if self.used >= self.budget:
+            raise BudgetExceeded(f"run token budget used up ({self.used}/{self.budget})")
+        from google.genai import types
+
+        contents: list = [prompt]
+        if image is not None:
+            contents.insert(0, types.Part.from_bytes(data=image, mime_type=mime))
+        try:
+            resp = self._client.models.generate_content(
+                model=self.vision_model if vision else self.model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                ),
+            )
+        except Exception as exc:  # network, auth, quota
+            raise LLMError(f"Gemini call failed: {exc}") from exc
+        usage = getattr(resp, "usage_metadata", None)
+        self.used += int(getattr(usage, "total_token_count", 0) or 0)
+        try:
+            return json.loads(resp.text or "{}")
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Gemini returned invalid JSON: {exc}") from exc
 
 
-def call_json(prompt: str, *, system: str | None = None) -> dict:
-    """Return parsed JSON from Gemini. Enforces TOKEN_BUDGET across the process."""
-    global _used_tokens
-    if not config.GEMINI_API_KEY:
-        raise LLMUnavailable("GEMINI_API_KEY is not set")
-    if _used_tokens >= config.TOKEN_BUDGET:
-        raise LLMUnavailable(f"token budget exhausted ({_used_tokens}/{config.TOKEN_BUDGET})")
-    from google import genai  # lazy: tests and stubs don't need the SDK/network
-    from google.genai import types
-
-    client = genai.Client(api_key=config.GEMINI_API_KEY)
-    resp = client.models.generate_content(
-        model=config.GEMINI_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system,
-            response_mime_type="application/json",
-        ),
-    )
-    usage = getattr(resp, "usage_metadata", None)
-    _used_tokens += int(getattr(usage, "total_token_count", 0) or 0)
-    return json.loads(resp.text)
+def get_llm():
+    """GeminiLLM if a key is configured and USE_LLM is on, else None (deterministic mode)."""
+    if not (config.USE_LLM and config.GEMINI_API_KEY):
+        return None
+    return GeminiLLM(config.GEMINI_API_KEY, config.GEMINI_MODEL, config.GEMINI_VISION_MODEL,
+                     config.RUN_TOKEN_BUDGET)

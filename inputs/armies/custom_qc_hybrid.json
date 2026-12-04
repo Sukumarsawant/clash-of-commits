@@ -1,0 +1,9 @@
+{
+  "name": "My hybrid army",
+  "town_hall": 16,
+  "troops": {"Healer": 4, "Hog Rider": 22, "Miner": 22, "Wall Breaker": 6, "Archer": 10},
+  "spells": {"Rage Spell": 2, "Healing Spell": 2, "Freeze Spell": 2, "Poison Spell": 1},
+  "heroes": ["Barbarian King", "Archer Queen", "Grand Warden", "Royal Champion"],
+  "siege": "Log Launcher",
+  "levels": {"Hog Rider": 13, "Miner": 10, "Healer": 9}
+}

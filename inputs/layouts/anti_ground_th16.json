@@ -1,0 +1,148 @@
+{
+ "name": "anti_ground_th16",
+ "town_hall": 16,
+ "synthetic": true,
+ "_note": "Synthetic TH16. Heavy anti-ground (Eagle, Monolith, 2 Bomb Towers, 4 X-Bows); air defense bunched on the top corner, so the bottom sides are weak vs air. Expect an air attack to be recommended.",
+ "defenses": [
+  {
+   "type": "TownHall",
+   "x": 22.0,
+   "y": 22.0
+  },
+  {
+   "type": "InfernoTower",
+   "x": 28.0,
+   "y": 22.0
+  },
+  {
+   "type": "EagleArtillery",
+   "x": 24.0,
+   "y": 27.5
+  },
+  {
+   "type": "InfernoTower",
+   "x": 17.0,
+   "y": 25.5
+  },
+  {
+   "type": "Monolith",
+   "x": 17.0,
+   "y": 18.5
+  },
+  {
+   "type": "ClanCastle",
+   "x": 24.0,
+   "y": 16.5
+  },
+  {
+   "type": "BombTower",
+   "x": 33.0,
+   "y": 22.0
+  },
+  {
+   "type": "XBow",
+   "x": 30.0,
+   "y": 30.0
+  },
+  {
+   "type": "WizardTower",
+   "x": 22.0,
+   "y": 33.0
+  },
+  {
+   "type": "XBow",
+   "x": 14.0,
+   "y": 30.0
+  },
+  {
+   "type": "BombTower",
+   "x": 11.0,
+   "y": 22.0
+  },
+  {
+   "type": "XBow",
+   "x": 14.0,
+   "y": 14.0
+  },
+  {
+   "type": "WizardTower",
+   "x": 22.0,
+   "y": 11.0
+  },
+  {
+   "type": "XBow",
+   "x": 30.0,
+   "y": 14.0
+  },
+  {
+   "type": "Cannon",
+   "x": 38.0,
+   "y": 25.0
+  },
+  {
+   "type": "Mortar",
+   "x": 33.0,
+   "y": 33.5
+  },
+  {
+   "type": "Cannon",
+   "x": 24.0,
+   "y": 38.0
+  },
+  {
+   "type": "HiddenTesla",
+   "x": 14.5,
+   "y": 36.0
+  },
+  {
+   "type": "Cannon",
+   "x": 7.5,
+   "y": 29.0
+  },
+  {
+   "type": "Mortar",
+   "x": 6.0,
+   "y": 19.0
+  },
+  {
+   "type": "Cannon",
+   "x": 11.0,
+   "y": 10.5
+  },
+  {
+   "type": "HiddenTesla",
+   "x": 20.0,
+   "y": 6.0
+  },
+  {
+   "type": "Cannon",
+   "x": 29.5,
+   "y": 8.0
+  },
+  {
+   "type": "Mortar",
+   "x": 36.5,
+   "y": 15.0
+  },
+  {
+   "type": "AirDefense",
+   "x": 13.0,
+   "y": 17.0
+  },
+  {
+   "type": "AirDefense",
+   "x": 17.0,
+   "y": 13.0
+  },
+  {
+   "type": "AirSweeper",
+   "x": 18.5,
+   "y": 10.5
+  },
+  {
+   "type": "Scattershot",
+   "x": 15.0,
+   "y": 9.0
+  }
+ ]
+}

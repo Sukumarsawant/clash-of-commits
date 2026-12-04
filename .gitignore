@@ -9,3 +9,5 @@ venv/
 node_modules/
 .next/
 *.db
+data/cache/
+inputs/layouts/*.vision.json
