@@ -17,6 +17,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     monkeypatch.setattr(config, "COC_API_KEY", "")
+    monkeypatch.setattr(config, "COC_DEV_EMAIL", "")   # never log in to the real developer portal in tests
+    monkeypatch.setattr(config, "COC_DEV_PASSWORD", "")
+    from app import coc_keys
+    coc_keys._cache.clear()
     monkeypatch.setattr(config, "STEP_DELAY", 0)
     for n in (1, 2, 3):  # ignore the real provider settings in backend/.env
         for k in ("API_KEY", "KIND", "MODEL", "FALLBACK_MODEL", "BASE_URL"):

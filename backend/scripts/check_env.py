@@ -31,7 +31,12 @@ def main() -> int:
     provs = providers_from_config()
     print(f"{mark(bool(provs))}AI chain: " + (" -> ".join(f"{p.name}[{p.kind}] {'/'.join(p.models)}" for p in provs)
                                                or "no provider (set LLM1_API_KEY or GEMINI_API_KEY)"))
-    print(f"{mark(bool(config.COC_API_KEY))}COC_API_KEY {'set' if config.COC_API_KEY else 'not set'}")
+    from app import coc_keys
+    if coc_keys.enabled():
+        print("OK CoC key: automatic (developer login set; a key for your current IP is made on first use)")
+    else:
+        print(f"{mark(bool(config.COC_API_KEY))}COC_API_KEY {'set (fixed IPs only)' if config.COC_API_KEY else 'not set'}"
+              "  tip: set COC_DEV_EMAIL/COC_DEV_PASSWORD for any-IP keys")
     print(f"   inputs: {config.INPUTS_DIR}  db: {config.DB_PATH}")
     if not args.live:
         print("\nRun with --live to test the keys.")
@@ -48,7 +53,7 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 print(f"--  {p.name}[{p.kind}] {m}: {str(exc)[:160]}")
-    if config.COC_API_KEY:
+    if config.COC_API_KEY or coc_keys.enabled():
         if not args.tag:
             print("-- CoC: give --tag or set COC_PLAYER_TAG")
         else:

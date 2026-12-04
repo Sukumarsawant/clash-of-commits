@@ -13,7 +13,11 @@ def env(name: str, default: str = "") -> str:
 # Clash of Clans API (key is bound to your public IP at developer.clashofclans.com)
 COC_API_KEY = os.getenv("COC_API_KEY", "")
 COC_PLAYER_TAG = os.getenv("COC_PLAYER_TAG", "")  # your own tag, used by scripts/check_env.py
-COC_CLAN_TAG = os.getenv("COC_CLAN_TAG", "")      # your clan; used to fetch the war roster when the profile has no clan
+COC_CLAN_TAG = os.getenv("COC_CLAN_TAG", "")
+# automatic keys for any IP: your developer.clashofclans.com login (see app/coc_keys.py)
+COC_DEV_EMAIL = os.getenv("COC_DEV_EMAIL", "").strip()
+COC_DEV_PASSWORD = os.getenv("COC_DEV_PASSWORD", "")
+COC_KEY_NAME = os.getenv("COC_KEY_NAME", "clash-of-commits-auto")      # your clan; used to fetch the war roster when the profile has no clan
 
 # Gemini
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

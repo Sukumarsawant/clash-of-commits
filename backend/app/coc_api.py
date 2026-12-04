@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app import config
+from app import coc_keys, config
 
 BASE_URL = "https://api.clashofclans.com/v1"
 
@@ -61,10 +61,15 @@ def get_player(tag: str, *, api_key: str | None = None, client: httpx.Client | N
     return _get(f"/players/{encode_tag(tag)}", f"player {tag}", api_key=api_key, client=client)
 
 
-def _get(path: str, what: str, *, api_key: str | None = None, client: httpx.Client | None = None) -> dict:
-    key = api_key if api_key is not None else config.COC_API_KEY
+def _get(path: str, what: str, *, api_key: str | None = None, client: httpx.Client | None = None,
+         _retried: bool = False) -> dict:
+    managed = api_key is None and coc_keys.enabled()
+    try:
+        key = api_key if api_key is not None else coc_keys.current_key()
+    except coc_keys.KeyManagerError as exc:
+        raise CocAuthError(str(exc)) from exc
     if not key:
-        raise CocAuthError("COC_API_KEY is not set (backend/.env)")
+        raise CocAuthError("no CoC API key: set COC_DEV_EMAIL + COC_DEV_PASSWORD (automatic) or COC_API_KEY in backend/.env")
     url = f"{BASE_URL}{path}"
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     own = client is None
@@ -80,7 +85,14 @@ def _get(path: str, what: str, *, api_key: str | None = None, client: httpx.Clie
         return resp.json()
     detail = _api_message(resp)
     if resp.status_code == 403:
-        raise CocAuthError("403: key invalid or this IP is not allowed for the key. " + detail, 403)
+        if managed and not _retried:  # Wi-Fi changed -> new public IP: get a key for it and try once more
+            try:
+                coc_keys.on_invalid_ip()
+            except coc_keys.KeyManagerError as exc:
+                raise CocAuthError(f"403 and automatic key refresh failed: {exc}", 403) from exc
+            return _get(path, what, client=client if not own else None, _retried=True)
+        raise CocAuthError("403: key invalid or this IP is not allowed for the key. " + detail
+                           + " Tip: set COC_DEV_EMAIL/COC_DEV_PASSWORD for automatic keys.", 403)
     if resp.status_code == 404:
         raise CocNotFound(f"404: {what} not found", 404)
     if resp.status_code == 429:
