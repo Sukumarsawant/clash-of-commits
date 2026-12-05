@@ -2,13 +2,13 @@
 
 > **Vision + Wizardry for Clash of Clans.** Like a Clash Wizard reading the battlefield before the first troop drops.
 
-[![CI](https://img.shields.io/badge/CI-passing-2ea44f?logo=githubactions&logoColor=white)](https://github.com/Sukumarsawant/clash-of-commits/actions/workflows/ci.yml)
+[![CI](https://github.com/Sukumarsawant/clash-of-commits/actions/workflows/ci.yml/badge.svg)](https://github.com/Sukumarsawant/clash-of-commits/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.5-000000?logo=next.js&logoColor=white)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An AI-powered tactical war-room and multi-agent decision-support system that scouts an enemy Clash of Clans base, models air/ground damage across a 44×44 tile grid, proposes and adversarially critiques attack plans, and talks you through the live 3-minute raid.
+An AI-powered tactical war-room and multi-agent decision-support system for Clash of Clans. It scouts an enemy base, models air/ground damage across a 44×44 tile grid, proposes and adversarially critiques attack plans, and talks you through the live 3-minute raid. It also scouts your own village and plans what to upgrade (builders, Laboratory, heroes, loot) around your war schedule, and shows a base layout with full air and ground coverage.
 
 > **Decision support only.** Vizzard never taps, clicks, injects input, or reads game memory. It operates strictly on user-supplied or read-only screenshots and the official Clash of Clans API.
 
@@ -20,7 +20,8 @@ An AI-powered tactical war-room and multi-agent decision-support system that sco
 |---|---|
 | **Demo Video, Screenshots & Presentation** | [**Open Google Drive Folder**](https://drive.google.com/drive/folders/1ihNSnoFhDRjWFyIs3ji0_g9N9_ELig6T?usp=sharing) |
 | **Interactive API Docs (local)** | `http://localhost:8000/docs` |
-| **Live War Room Dashboard (local)** | `http://localhost:3000` |
+| **Website and War Room (local)** | `http://localhost:3000` (landing page with the APK download, live agent feed at `/war-room`) |
+| **Android app** | Download from the website (`/vizzard.apk`) or build it with `python android/build_apk.py` |
 
 ---
 
@@ -30,11 +31,12 @@ An AI-powered tactical war-room and multi-agent decision-support system that sco
 Competitive Clash of Clans war and CWL attacks require synthesizing complex spatial threat geometry (Air Defenses, Inferno Towers, Scattershots, Monolith, Eagle Artillery, Clan Castle lure radius), matching an attacker's exact troop/hero/spell levels, and timing funneling and spell drops within a strict 3-minute raid window. Furthermore, the official Clash of Clans API intentionally does **not** expose enemy base layouts—players must scout visually from screenshots of varying zoom levels and screen crops.
 
 ### Our Solution
-**Vizzard** pairs a **deterministic spatial & tactical engine** with a **four-agent LangGraph pipeline** (`Scout → Tactician ⇄ Critic → Reviewer`):
+**Vizzard** pairs a **deterministic spatial & tactical engine** with two **LangGraph agent teams**: the *attack team* (`Scout → Scout Critic → Tactician ⇄ Critic → Reviewer`) and the *village team* (`Architect → Economist → Chief Reviewer`):
 1. **Zoom- and pan-invariant scouting:** Vision detections are normalized onto a canonical 44×44 isometric tile grid using median building-footprint calibration, eliminating sensitivity to screen resolution, zoom level, or camera pan.
 2. **Explainable threat & army modeling:** Every tile's air/ground DPS, per-side weakness, key threats, and logistic win-probability estimates (`P(1★)`, `P(2★)`, `P(3★)`) are computed deterministically with itemized `reasons`—language models re-rank and personalize without ever fabricating unit counts or coordinates.
 3. **Adversarial Critic loop:** Plans that violate player rules (e.g., `no air attacks`), exceed troop/spell housing capacity, omit Freeze/Poison against kill zones or central Clan Castles, or repeat recorded past failures are rejected and revised automatically (up to 3 rounds).
-4. **Live raid execution & learning:** Streams timed deployment phases, map-highlighted spell targets, browser TTS voice callouts, and an optional Windows read-only emulator overlay, then learns from recorded attack outcomes in SQLite.
+4. **Live raid execution & learning:** Streams timed deployment phases, map-highlighted spell targets and voice callouts through a read-only Android overlay (or the optional Windows overlay), then learns from recorded attack outcomes in SQLite.
+5. **Village planning:** Scouts your own village from screenshots, saves it in the *Village Finder*, and schedules upgrades onto every builder and the Laboratory around the war attack window. Defenses are placed so that every base tile is covered against air and ground.
 
 ---
 
@@ -45,11 +47,13 @@ The repository is organized into modular subsystems with clear contracts ([`AGEN
 | Component | Location | Responsibility |
 |---|---|---|
 | **Deterministic Engine** | `backend/app/analysis.py`, `tactics.py`, `army.py`, `guardrails.py`, `deploy.py` | 44×44 air/ground DPS heatmaps, base-shape features, army fitting, 10-tactic scoring, rule parsing, timed deployment generation |
-| **Multi-Agent Pipeline** | `backend/app/graph.py`, `backend/app/agents/` | LangGraph orchestration for `Scout`, `Tactician`, `Critic`, and `Reviewer` with pause/resume human override and token budgets |
+| **Attack Agent Team** | `backend/app/graph.py`, `backend/app/agents/` | LangGraph orchestration for `Scout`, `Scout Critic`, `Tactician`, `Critic` and `Reviewer` with pause/resume human override and token budgets |
+| **Village Planner & Finder** | `backend/app/village.py`, `village_finder.py`, `agents/architect.py`, `economist.py`, `village_chief.py` | Building placement with air/ground coverage and walls, storage/builder/Laboratory status, upgrade queue with war timing, reminders, and the saved snapshot of your own village |
 | **Vision & Multi-LLM Chain** | `backend/app/vision.py`, `backend/app/llm.py` | Isometric sprite-to-tile calibration, SHA-256 cached screenshot parsing, multi-provider Gemini + OpenAI-compatible fallback chain |
-| **API, Memory & CoC Client** | `backend/app/main.py`, `memory.py`, `coc_api.py`, `enemy.py` | FastAPI REST & `/ws` WebSocket event bus, SQLite run/outcome persistence, official CoC API client with war/CWL roster matching |
-| **Read-Only Overlays (PC & Android)** | `backend/overlay.py`, `backend/app/capture.py`, `android/` | Always-on-top Windows overlay & native Android APK overlay (`OverlayService.java`) capturing LDPlayer 9 via read-only `adb screencap` or `PrintWindow` |
-| **War Room Dashboard** | `frontend/` | Next.js 16 + React 19 + TypeScript + Tailwind CSS UI with live agent feed, interactive base/heatmap canvas, scenario cards, and TTS raid timer |
+| **API, Memory & CoC Client** | `backend/app/main.py`, `memory.py`, `sessions.py`, `coc_api.py`, `enemy.py` | FastAPI REST & `/ws` WebSocket event bus, SQLite runs, outcomes and agent conversations, official CoC API client with war/CWL roster matching |
+| **Android App & Overlay** | `android/` | Native app (setup screen, War Discussion Room) and read-only overlay that draws circles and the ghost base, built without Gradle by `build_apk.py` |
+| **Desktop Overlay (optional)** | `backend/overlay.py`, `backend/app/capture.py` | Always-on-top Windows overlay capturing LDPlayer 9 via read-only `adb screencap` or `PrintWindow` |
+| **Website** | `frontend/` | Next.js 16 + React 19 landing page with the APK download, and the live War Room feed |
 | **Reference Game Data** | `data/gamedata/`, `data/tactics/`, `inputs/` | Defense footprints/ranges/TH16 max levels, troop/spell housing tables, 10 meta tactics, and sample layouts/profiles |
 
 ---
@@ -74,6 +78,11 @@ Each agent pairs a **deterministic core** (always runs offline) with an **option
 
 ## Key Features
 
+- **Own-village scout (Village Finder):** A guided, read-only tour of 9 screenshots (home screen, 4 Build list screens, 4 Laboratory screens). The result is saved in the database and reused by every plan; a reminder asks you to scout again every 2 days.
+- **Upgrade planning:** Loot against storage caps, free builders, Laboratory status and the war schedule decide what to start now. Defense, Clan Castle and Town Hall upgrades that would still run on war day are pushed back, hero upgrades never overlap war day, and Laboratory research waits when the war is near unless it finishes first.
+- **Base layout with full coverage:** A ghost base is drawn on your grid (building art, walls), placed so that every tile is reached by air and ground defenses.
+- **War Discussion Room:** The agents' conversation (proposals, critiques, rejections, verdicts) live and for every past run.
+
 - **Base scouting:** Reads a war screenshot via vision AI—or a layout JSON offline—onto an invariant 44×44 tile grid with framing quality checks.
 - **Threat analysis:** Air and ground DPS heatmaps, per-side weakness ranking, air bias ratio, and key defense threat rings.
 - **Attack planning:** Scores 10 meta strategies (`QC LaLo`, `QC Hybrid`, `E-Drag`, `Dragons`, `Dragon Riders`, `Root Riders`, `Yeti`, `Super Archer Blimp`, `PEKKA Bowler`, `Mass Hog`) against the base and your exact armory.
@@ -81,7 +90,7 @@ Each agent pairs a **deterministic core** (always runs offline) with an **option
 - **Live raid guide:** 3:00 interactive countdown with voice callouts, highlighted spell drops, and timed deployment steps (`POST /attack/start`).
 - **Human-in-the-loop control:** Pause and resume agent execution mid-run via `/control/pause` and `/control/resume`.
 - **Resilient multi-provider AI chain:** Automatic fallback across up to 3 providers (`LLM1` → `LLM2` → `LLM3`) and model tiers (Gemini and OpenAI-compatible endpoints).
-- **Read-only emulator overlay (Windows):** One-click LDPlayer 9 screen capture and war-roster enemy lookup.
+- **Read-only overlays:** The Android overlay and the optional Windows overlay only take screenshots and draw; they never tap, zoom or play for you.
 
 ---
 
@@ -93,7 +102,7 @@ Each agent pairs a **deterministic core** (always runs offline) with an **option
 | **AI & Vision** | Google Gemini (`google-genai`), OpenAI-compatible fallback chain, Pillow |
 | **Frontend** | Next.js 16.5 (Turbopack), React 19, TypeScript 5, Tailwind CSS 4 |
 | **Game Integration** | Official Clash of Clans REST API + local JSON reference tables |
-| **Quality & CI** | Pytest (84 automated tests), ESLint, TypeScript compiler, GitHub Actions |
+| **Quality & CI** | Pytest (172 offline tests), Ruff, ESLint, TypeScript compiler, GitHub Actions |
 
 ---
 
@@ -134,6 +143,8 @@ npm run dev                   # Opens on http://localhost:3000
 
 > **Windows note:** If Next.js reports `"Failed to load SWC binary"`, run `npm i --no-save @next/swc-win32-x64-msvc@16.5.0` inside `frontend/`.
 
+The site serves the Android build at `/vizzard.apk` (`python android/build_apk.py` refreshes it).
+
 ### 4. Desktop & Android Overlays (optional, LDPlayer 9)
 
 With the backend running on port `8000` (`--host 0.0.0.0` for the Android APK) and LDPlayer 9 open:
@@ -149,6 +160,10 @@ python android/build_apk.py --install
 
 See [`EMULATOR.md`](EMULATOR.md) and [`android/README.md`](android/README.md) for full emulator & APK overlay setup.
 
+### 5. Hosting the website (optional)
+
+`frontend/` is a standard Next.js app with no server-side secrets. To host it, import the repository into a platform such as Vercel and set the **Root Directory** to `frontend`. The landing page and the APK download work as-is; the War Room page needs `NEXT_PUBLIC_API_URL` to point at a reachable backend, because the agents run on your own PC.
+
 ---
 
 ## Configuration
@@ -162,6 +177,9 @@ All backend configuration is loaded from `backend/.env`. See [`backend/.env.exam
 | `COC_API_KEY` | Live player, clan, and war-roster lookups from [developer.clashofclans.com](https://developer.clashofclans.com) (bound to your public IP). |
 | `USE_LLM` | Set to `0` to force deterministic mode even when API keys are present. |
 | `RUN_TOKEN_BUDGET` | Maximum token budget per war-room run (default `60000`). |
+| `VILLAGE_AUTOPILOT_MINUTES` | Every N minutes the backend re-plans your village and queues reminders for the overlay (default `30`, `0` turns it off). |
+| `VILLAGE_FILE` | Optional `inputs/villages/<name>.json` used when no scouted village is saved yet. |
+| `SCOUT_REMINDER_DAYS` | Remind you to scout your own village again after this many days (default `2`). |
 | `NEXT_PUBLIC_API_URL` | Frontend-only override for the backend base URL (default `http://localhost:8000`). |
 
 **Zero-key operation:** Without any API keys, planning, analysis, guardrails, memory, and the full dashboard work immediately using layout JSON files in `inputs/layouts/`.
@@ -170,11 +188,12 @@ All backend configuration is loaded from `backend/.env`. See [`backend/.env.exam
 
 ## Usage Walkthrough
 
-1. Open `http://localhost:3000` (verify the header displays `● live`).
-2. Select base layout `anti_ground_th16.json` and attacker profile `sample_attacker_th16.json`, then click **Plan the attack**.
-3. Add a rule such as `no air attacks` and re-run to watch the **Critic** reject air tactics in red and the **Tactician** revise to a ground strategy.
-4. Choose an approved scenario and click **Start attack timer** to follow the timed voice callouts and highlighted spell drops.
-5. Submit the raid outcome (stars and destruction %) to observe future win-probability calibration and failure blocking.
+1. Start the backend (`uvicorn app.main:app --host 0.0.0.0 --port 8000`) and install the Android app (download it from the website, or `python android/build_apk.py --install`).
+2. Open the app, tap **Check connection**, allow the overlay, press **Start overlay** and go back to the game.
+3. **Attack:** open an enemy base fully zoomed out, press **Scout this base**, review the plans and press **Start attack** for the circles and spoken steps. Add a rule such as `no air attacks` and re-run to watch the Critic reject air plans.
+4. **Village:** open **Defense** and choose **Scout My Village** (9 screens), then **Upgrade Suggestions** for what to start now, or **Layout Overlay** for the ghost base.
+5. Open the **War Discussion Room** in the app, or `/war-room` on the website, to follow the agents live and look back at past runs.
+6. Record the raid outcome (stars and destruction %) to calibrate future win-probability estimates.
 
 ---
 
@@ -185,11 +204,12 @@ Following production repository standards, every core subsystem has automated te
 ### Running the Full Test Suite
 
 ```bash
-# Backend: run all 84 automated tests
+# Backend: all 172 automated tests, then the static check CI also runs
 cd backend
-pytest -v
+python -m pytest -q
+ruff check --select F app scripts tests overlay.py
 
-# Frontend: run linter and production build check
+# Website: linter and production build
 cd ../frontend
 npm run lint
 npm run build
@@ -199,16 +219,22 @@ npm run build
 
 | Test Suite | Tests | Scope & Verified Invariants |
 |---|---|---|
-| [`test_engine.py`](backend/tests/test_engine.py) | 9 | Spatial air/ground DPS bias, weakest-side detection, Builder Base filtering, housing/spell capacity bounds, tactic directionality, rule parsing, memory failure blocking |
-| [`test_graph.py`](backend/tests/test_graph.py) | 8 | Full LangGraph pipeline, Critic rejection & style-aware Tactician revision, `FakeLLM` strategist validation/clamping, pause/resume human override, malformed-reply resilience |
-| [`test_vision.py`](backend/tests/test_vision.py) | 9 | Synthetic isometric projection recovery across 3 zoom/pan scales (`< 0.6` tile error), calibration round-trip, unique TH/CC deduplication, compact boxes, image shrinking |
-| [`test_llm_fallback.py`](backend/tests/test_llm_fallback.py) | 13 | Primary/fallback model & multi-provider failover, bad-key circuit breaking, overload/network retries, token-budget & deadline guards, OpenAI-compatible client formatting |
-| [`test_enemy.py`](backend/tests/test_enemy.py) | 10 | War & CWL roster resolution, name/map-position enemy matching, home-hero summarization, SHA-256 screenshot cache reuse, defense-level DPS scaling |
-| [`test_coc_api.py`](backend/tests/test_coc_api.py) | 8 | `#tag` URL encoding (`%23`), Bearer headers, 403/404/429/500 typed error mapping, stale-cache fallback on API failure |
-| [`test_scout.py`](backend/tests/test_scout.py) | 8 | End-to-end `/scout` pipeline, missing-key 400 handling, ADB screencap mocking, framing warnings (zoomed-in / edge-cut detection), SQLite schema migration |
-| [`test_main.py`](backend/tests/test_main.py) | 7 | FastAPI `/health`, `/status`, `/inputs`, `/run` + `/ws` WebSocket streaming, `/events` polling, `/runs/{id}/outcome` validation, `/upload` sanitization & path-traversal rejection |
-| [`test_attack.py`](backend/tests/test_attack.py) | 6 | `POST /attack/start` deployment script generation, Queen Charge opener ordering, army-bar classification & scenario matching |
-| [`test_gamedata.py`](backend/tests/test_gamedata.py) | 4 | Cross-validation of all 10 tactics against troop/spell tables & 320/11 capacity, building alias canonicalization, TH clamping, defense `max_level` integrity |
+| [`test_village.py`](backend/tests/test_village.py) | 38 | Placement coverage and walls, storages, builders, Laboratory, upgrade queue and war timing, own-village scout and Village Finder, scroll-scan, reminders, overlay endpoints, agent sessions |
+| [`test_matchups.py`](backend/tests/test_matchups.py) | 17 | Troop fit against the base (splash, Infernos, Air Sweepers, chain lightning on packed bases), composed armies, scout critic |
+| [`test_llm_fallback.py`](backend/tests/test_llm_fallback.py) | 13 | Primary/fallback model and multi-provider failover, bad-key circuit breaking, retries, token-budget and deadline guards |
+| [`test_attack.py`](backend/tests/test_attack.py) | 12 | `POST /attack/start` deployment scripts, Queen Charge ordering, army-bar classification, scenario matching |
+| [`test_graph.py`](backend/tests/test_graph.py) | 11 | Full LangGraph pipeline, Critic rejection and revision, `FakeLLM` validation, pause/resume, malformed-reply resilience |
+| [`test_vision.py`](backend/tests/test_vision.py) | 10 | Isometric projection recovery across zoom/pan scales, calibration round-trip, deduplication |
+| [`test_main.py`](backend/tests/test_main.py) | 10 | `/health`, `/status`, `/inputs`, `/run` + `/ws`, `/events`, `/upload` sanitization and path-traversal rejection |
+| [`test_enemy.py`](backend/tests/test_enemy.py) | 10 | War and CWL roster resolution, enemy matching, screenshot cache reuse |
+| [`test_coc_api.py`](backend/tests/test_coc_api.py) | 10 | `#tag` URL encoding, Bearer headers, typed error mapping, stale-cache fallback |
+| [`test_engine.py`](backend/tests/test_engine.py) | 9 | Air/ground DPS bias, weakest side, capacity bounds, rule parsing, memory failure blocking |
+| [`test_scout.py`](backend/tests/test_scout.py) | 8 | End-to-end `/scout`, missing-key handling, ADB capture mocking, framing warnings |
+| [`test_coc_keys.py`](backend/tests/test_coc_keys.py) | 7 | Automatic developer-portal key management |
+| [`test_redline.py`](backend/tests/test_redline.py) | 6 | Red-zone (no-deploy area) detection for drop spots |
+| [`test_gamedata.py`](backend/tests/test_gamedata.py) | 4 | Tactics against troop/spell tables and capacity, alias canonicalization, level caps |
+| [`test_deploy_rules.py`](backend/tests/test_deploy_rules.py) | 4 | Deployment rules for spell and hero placement |
+| [`test_plan_checks.py`](backend/tests/test_plan_checks.py) | 3 | Plan sanity checks before they reach the player |
 
 ### Diagnostic & Evaluation Scripts (`backend/scripts/`)
 
@@ -220,7 +246,7 @@ python scripts/check_emulator.py       # Probe LDPlayer ADB & Win32 window captu
 python scripts/eval_vision.py          # Measure vision precision/recall against labeled layouts
 ```
 
-Continuous Integration runs backend syntax/environment checks and frontend `eslint` + `next build` on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Continuous Integration runs the backend syntax and environment checks, a static check for unused code, the full offline test suite, and the website's `eslint` + `next build` on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
@@ -231,7 +257,7 @@ Continuous Integration runs backend syntax/environment checks and frontend `esli
 | `GET` | `/health`, `/status` | Liveness probe and boolean integration / LLM-chain status |
 | `GET` | `/inputs`, `/tactics`, `/player/{tag}` | Available local layouts/profiles, meta tactics, and cached/live player armories |
 | `POST` | `/upload` | Upload a base screenshot (`.png`, `.jpg`, `.webp`, max 10 MB) |
-| `POST` | `/run` | Execute the 4-agent planning graph and return ranked scenarios & briefing |
+| `POST` | `/run` | Execute the attack agent team and return ranked scenarios & briefing |
 | `WS / GET` | `/ws`, `/events` | Real-time WebSocket event stream and HTTP polling endpoint |
 | `POST` | `/control/pause`, `/control/resume` | Mid-run human-in-the-loop pause/resume controls |
 | `GET` | `/emulator/status` | Check LDPlayer ADB and Win32 capture availability |
@@ -239,6 +265,13 @@ Continuous Integration runs backend syntax/environment checks and frontend `esli
 | `POST` | `/attack/start` | Generate timed deployment steps and screen coordinates for a scouted base |
 | `GET` | `/runs`, `/runs/{id}` | Retrieve historical planning runs and recorded outcomes |
 | `POST` | `/runs/{id}/outcome` | Record attack stars and destruction % to calibrate future predictions |
+| `POST` | `/village/plan`, `/village/advice` | Upgrade plan and "what to start now" from a village file or your saved village |
+| `POST` | `/village/self-scout`, `GET /village/snapshot` | Read the screens of your own village, save it (Village Finder), and read the latest snapshot |
+| `POST` | `/village/scout`, `/village/upgrade-pick`, `/village/layout-guide` | Overlay calls: placement and moves, best upgrade from the Build list, ghost base on your grid |
+| `POST` | `/village/scan` | Read-only capture for the scrolled Build list and Laboratory |
+| `POST` | `/village/watch`, `GET /village/alerts` | Start the autopilot and read its reminders |
+| `GET` | `/jobs/{id}` | Progress and result of a long overlay request (polled, never one long connection) |
+| `GET` | `/sessions`, `/sessions/{id}` | Past agent conversations for the War Discussion Room |
 
 ---
 
@@ -247,34 +280,39 @@ Continuous Integration runs backend syntax/environment checks and frontend `esli
 ```text
 clash-of-commits/
 ├── .github/                 # CI workflow, issue templates, PR template
-├── android/                 # Native Android overlay APK (Java + zero-Gradle build_apk.py)
+├── android/                 # Android app and overlay (Java, zero-Gradle build_apk.py)
 ├── backend/
 │   ├── app/
-│   │   ├── agents/          # Scout, Tactician, Critic, Reviewer, shared Ctx
+│   │   ├── agents/          # Scout, Scout Critic, Tactician, Critic, Reviewer, Architect, Economist, Chief Reviewer
 │   │   ├── analysis.py      # 44x44 air/ground DPS grid & weakness calculation
 │   │   ├── army.py          # Player profile & custom army normalization
 │   │   ├── capture.py       # Read-only ADB / Win32 LDPlayer capture
 │   │   ├── coc_api.py       # Official Clash of Clans API client + cache
+│   │   ├── composer.py      # Troop fit and armies built for a specific base
 │   │   ├── deploy.py        # Timed deployment step generator & troop-bar matcher
 │   │   ├── enemy.py         # War/CWL roster lookup & enemy hero summary
-│   │   ├── graph.py         # LangGraph state machine & Critic loop
+│   │   ├── graph.py         # LangGraph state machines (attack team, village team)
 │   │   ├── guardrails.py    # Rule parser, safety checks & pause/resume control
 │   │   ├── llm.py           # Multi-provider Gemini / OpenAI fallback chain
-│   │   ├── main.py          # FastAPI routes & WebSocket broadcast bus
+│   │   ├── main.py          # FastAPI routes, WebSocket bus, overlay jobs, autopilot
 │   │   ├── memory.py        # SQLite persistence for runs, attacks & outcomes
 │   │   ├── schemas.py       # Shared Pydantic models (mirrored in frontend)
-│   │   ├── tactics.py       # 10-tactic scoring & logistic win-rate model
+│   │   ├── sessions.py      # Saved agent conversations
+│   │   ├── tactics.py       # Tactic scoring & logistic win-rate model
+│   │   ├── village.py       # Placement, storages, builders, Laboratory, upgrade queue, war timing
+│   │   ├── village_finder.py# Saved snapshot of your own village and the re-scout reminder
 │   │   └── vision.py        # Zoom/pan-invariant sprite-to-tile calibration
 │   ├── scripts/             # check_env.py, check_emulator.py, eval_vision.py
-│   ├── tests/               # 84 offline unit, graph, vision, and API tests
+│   ├── tests/               # 172 offline unit, graph, vision and API tests
 │   ├── overlay.py           # Optional always-on-top Windows overlay
 │   └── requirements.txt
 ├── frontend/
-│   ├── app/                 # Next.js App Router dashboard
-│   ├── components/          # AgentFeed, BaseMap, InputPanel, LiveRaid, ScenarioCards
-│   └── lib/                 # API client & TypeScript types
-├── data/                    # Defense tables, army capacities, meta tactics JSON
-├── inputs/                  # Sample layouts, attacker/defender profiles, armies
+│   ├── app/                 # Next.js App Router: landing page and /war-room
+│   ├── components/          # Reveal (scroll animation) and the war-room widgets
+│   ├── lib/                 # API client & TypeScript types
+│   └── public/              # Optimised images and the downloadable vizzard.apk
+├── data/                    # Defense tables, army capacities, village costs, meta tactics JSON
+├── inputs/                  # Sample layouts, attacker/defender profiles, armies, villages
 ├── docs/                    # Reference repo & licensing review
 ├── AGENTS.md                # Multi-agent architecture & development invariants
 ├── EMULATOR.md              # LDPlayer 9 read-only scouting & test checklist
@@ -292,7 +330,8 @@ clash-of-commits/
 - **Approximate TH16 tables:** Defense DPS values in `data/gamedata/defenses.json` are planning approximations; TH17 defenses (e.g., Firespitter, Multi-Gear Tower) are planned next.
 - **Screenshot visibility:** Official API restrictions mean enemy layouts rely on a fully zoomed-out, unobstructed war-scout screenshot.
 - **Local workstation scope:** The backend has no user authentication and is intended for `localhost` use only (see [`SECURITY.md`](SECURITY.md)).
-- **Phase 2 roadmap:** Village upgrade planning (`Economy` agent + `Chief Reviewer` for CWL hero-upgrade guardrails) and interactive map building-correction tools. See [`PLAN.md`](PLAN.md) for details.
+- **Village planning is approximate:** Upgrade costs and times in `data/gamedata/village.json` are planning estimates. When you scout your own village the real costs and times read from the game replace them. Buildings and builders come from screenshots because the official API does not expose them.
+- **Roadmap:** TH17 defenses, interactive building-correction tools and a trained win-probability model. See [`PLAN.md`](PLAN.md).
 
 ---
 

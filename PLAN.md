@@ -60,7 +60,7 @@ It is a **hand-tuned logistic model**, not a trained one. The terms are: tactic 
 
 | Level | What | How |
 |---|---|---|
-| Unit (no keys) | Game data consistency, grid maths at different zooms, analysis, army fitting, scoring direction, rules, memory, API error mapping | `cd backend && pytest` (40 tests) |
+| Unit (no keys) | Game data consistency, grid maths at different zooms, analysis, army fitting, scoring direction, rules, memory, API error mapping | `cd backend && python -m pytest -q` (172 tests) |
 | Agent team (no keys) | Full LangGraph run, rule rejection → style-aware revision, LLM critic block (FakeLLM), pause/resume, impossible rules | `tests/test_graph.py` |
 | API | `/run` streams events over `/ws`, outcome roundtrip, uploads, bad inputs, no-key screenshot error | `tests/test_main.py` |
 | Keys | Gemini + CoC actually reachable | `python scripts/check_env.py --live` |
@@ -80,7 +80,7 @@ It is a **hand-tuned logistic model**, not a trained one. The terms are: tactic 
 ## Phases
 1. **Battle core.** ✅ Built: scout, analysis, tactics, critic loop, memory, dashboard, live raid.
 2. **Real data hardening.** Real screenshots, vision eval, wiki-verified numbers, real API profiles.
-3. **Village mode (25% of the score; don't skip it).** Economy agent: builders, lab, heroes, equipment and magic items vs the war schedule. Chief Reviewer enforces "no hero upgrades during CWL". Upgrade timeline UI. Inputs: API player data, `inputs/villages/*.json`, and later screenshots of builder/lab timers.
+3. **Village mode.** ✅ Built: the Architect places buildings with full air and ground coverage, the Economist schedules upgrades onto every builder and the Laboratory around the war window, and the Chief Reviewer verifies the schedule (heroes never overlap war day). The player's own village is scouted from screenshots and saved in the Village Finder. Remaining: equipment and magic items.
 4. **Polish and demo.** Demo script, cached runs for an offline fallback, slides.
 
 ## Demo script (5 min)

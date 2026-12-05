@@ -1,3 +1,5 @@
+> **Archived design note.** This was the plan for a Capacitor/React overlay. The overlay that ships is the native Android app in [`android/`](android/README.md).
+
 # Clash of Clans AI Mobile Overlay — Master Plan & Task Tracker (`track.md`)
 
 > **Goal:** Run a floating React + Tailwind HUD over the real Clash of Clans Android app, capture the battlefield via `MediaProjection`, send screenshots over Wi-Fi to the laptop's FastAPI AI backend, and display strategic recommendations + target coordinates without switching apps or automating gameplay.

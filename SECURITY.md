@@ -12,3 +12,10 @@ CoC AI War Room is designed as a **local-first decision-support workstation** ru
 ## Reporting a Vulnerability
 
 If you discover a security issue (such as accidental secret exposure, path traversal in upload/input resolution, or unsafe command execution), please open a private security advisory on GitHub or contact the maintainers directly rather than posting exploit details in a public issue.
+
+## Privacy
+
+- **Everything stays on your machine.** Scouted bases, your saved village (Village Finder), agent conversations, run history and outcomes live in the local SQLite database (`data/warroom.db`, ignored by git). The only outbound calls are the ones you configure: the AI providers that read screenshots, and the official Clash of Clans API.
+- **Screenshots** are saved under `inputs/bases/` (ignored by git) and sent only to the AI provider you set a key for. Use a throw-away or consenting account for demos.
+- **Personal settings** (`data/overlay_settings.json`, `.env`, the debug keystore and `android/build/`) are ignored by git. Player tags are public in-game identifiers, but keep them out of commits anyway.
+- **The website** has no analytics, cookies or tracking. The APK it serves is debug-signed and only talks to your own backend.
