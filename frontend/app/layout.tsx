@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -21,6 +21,15 @@ export const metadata: Metadata = {
   title: "Vizzard: Scout Smarter. Strike with a Plan.",
   description:
     "Vizzard is a Clash of Clans scouting, attack and village planning companion: an Android overlay backed by a team of AI agents.",
+  openGraph: {
+    title: "Vizzard: Scout Smarter. Strike with a Plan.",
+    description: "An Android overlay and a team of AI agents that read the base, plan the attack and tell you what to upgrade.",
+    type: "website",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0a0a0a",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Reveal from "@/components/Reveal";
 
 const GITHUB = "https://github.com/Sukumarsawant/clash-of-commits";
@@ -76,12 +77,14 @@ function PhoneDash() {
 
 export default function Home() {
   return (
-    <main className="site">
+    <div className="site">
+      <a className="skip" href="#content">
+        Skip to content
+      </a>
       <header className="nav">
         <div className="nav__in">
           <a className="nav__brand" href="#top" aria-label="Vizzard home">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/wizard1.png" alt="" width={34} height={34} />
+            <Image src="/wizard1.webp" alt="" width={34} height={34} priority />
             <span>VIZZARD</span>
           </a>
           <nav className="nav__links" aria-label="Main navigation">
@@ -95,6 +98,7 @@ export default function Home() {
         </div>
       </header>
 
+      <main id="content">
       <section className="banner" id="top">
         <div className="banner__art" aria-hidden="true" />
         <div className="banner__crowd" aria-hidden="true" />
@@ -174,8 +178,7 @@ export default function Home() {
           <a className="btn btn--black" href="/vizzard.apk" download>
             Download APK
           </a>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="cta__wiz" src="/wizard2.png" alt="" width={190} height={190} />
+          <Image className="cta__wiz" src="/wizard2.webp" alt="The Vizzard wizard mascot holding a flame" width={190} height={190} />
         </div>
       </section>
 
@@ -202,9 +205,11 @@ export default function Home() {
         </div>
       </section>
 
+      </main>
+
       <footer className="foot">
         <div className="foot__in">
-          <nav aria-label="Footer">
+          <nav aria-label="Footer links">
             <a href="/vizzard.apk" download>
               Download APK
             </a>
@@ -222,6 +227,6 @@ export default function Home() {
           </a>
         </div>
       </footer>
-    </main>
+    </div>
   );
 }

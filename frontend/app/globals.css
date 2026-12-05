@@ -51,6 +51,24 @@ button:focus-visible {
   outline-offset: 3px;
 }
 
+/* keyboard users: a link that appears on focus and jumps past the navigation */
+.skip {
+  position: absolute;
+  z-index: 100;
+  top: 8px;
+  left: 8px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--amber);
+  color: var(--ink);
+  font-weight: 700;
+  transform: translateY(-160%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
 /* ---------- seamless page transitions ---------- */
 @view-transition {
   navigation: auto;
@@ -178,7 +196,7 @@ button:focus-visible {
   position: absolute;
   z-index: -3;
   inset: 0;
-  background: url("/hero-bg.png") center 30% / cover no-repeat;
+  background: url("/hero-bg.webp") center 30% / cover no-repeat;
   animation: drift 2400ms var(--ease) both;
 }
 
@@ -199,7 +217,7 @@ button:focus-visible {
   bottom: -2px;
   left: 0;
   height: min(40%, 300px);
-  background: url("/hero-bottom.png") center bottom / auto 100% no-repeat;
+  background: url("/hero-bottom.webp") center bottom / auto 100% no-repeat;
   pointer-events: none;
 }
 
@@ -253,7 +271,7 @@ button:focus-visible {
 }
 
 .band--art {
-  background: linear-gradient(rgba(6, 10, 9, 0.9), rgba(6, 10, 9, 0.8)), url("/bg.png") center / cover;
+  background: linear-gradient(rgba(6, 10, 9, 0.9), rgba(6, 10, 9, 0.8)), url("/bg.webp") center / cover;
   color: #fff;
 }
 
@@ -387,7 +405,7 @@ button:focus-visible {
 }
 
 .phone__screen--village {
-  background: linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.35)), url("/bg.png") center / cover;
+  background: linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.35)), url("/bg.webp") center / cover;
 }
 
 .phone__screen--dash {
@@ -456,15 +474,15 @@ button:focus-visible {
 }
 
 .ring--a {
-  bottom: 54px;
-  left: 18%;
+  bottom: 46px;
+  left: 22%;
   width: 54px;
   height: 54px;
 }
 
 .ring--b {
-  bottom: 110px;
-  left: 42%;
+  top: 64px;
+  left: 6%;
   width: 40px;
   height: 40px;
   animation-delay: 500ms;

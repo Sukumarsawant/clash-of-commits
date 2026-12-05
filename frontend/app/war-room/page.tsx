@@ -69,7 +69,7 @@ export default function WarRoom() {
           <h1>CoC AI War Room</h1>
           <p>Live tactical analysis and agent activity.</p>
         </div>
-        <span className={connected ? "war-room__status is-connected" : "war-room__status"}>
+        <span role="status" className={connected ? "war-room__status is-connected" : "war-room__status"}>
           <span />{connected ? "Live connection" : "Disconnected"}
         </span>
       </header>
@@ -95,7 +95,7 @@ export default function WarRoom() {
           <p>Start a battle plan to see live analysis appear here.</p>
         </div>
       ) : (
-        <ul className="war-room__events">
+        <ul className="war-room__events" aria-live="polite" aria-label="Agent activity">
           {events.map((event, index) => (
             <li
               key={`${event.ts}-${index}`}
