@@ -154,6 +154,15 @@ public class OverlayService extends Service {
         return d;
     }
 
+    /** The round logo pill: a true circle with a black ring (not a rounded square). */
+    private GradientDrawable pillBackground(int fill) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(fill);
+        d.setStroke(Math.max(2, dp(3)), Color.BLACK);
+        return d;
+    }
+
     private Button small(String s) {
         Button b = new Button(this);
         b.setText(s);
@@ -191,7 +200,8 @@ public class OverlayService extends Service {
         bubble.setClipToOutline(true);
 
         bubbleImage = new ImageView(this);
-        bubbleImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bubbleImage.setScaleType(ImageView.ScaleType.FIT_CENTER);  // the whole round logo, never cropped square
+        bubbleImage.setPadding(dp(3), dp(3), dp(3), dp(3));
         bubble.addView(bubbleImage, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -266,8 +276,8 @@ public class OverlayService extends Service {
         attackBtn.setText("START ATTACK");
         attackBtn.setAllCaps(false);
         attackBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        attackBtn.setTextColor(Color.WHITE);
-        attackBtn.setBackground(bgStroke(Color.argb(210, 153, 27, 27), 8, Color.argb(60, 255, 255, 255)));
+        attackBtn.setTextColor(Color.BLACK);
+        attackBtn.setBackground(bgStroke(Color.rgb(245, 185, 66), 8, Color.argb(60, 255, 255, 255)));  // the pill's amber
         attackBtn.setOnClickListener(v -> {
             if (fit != null) lockFit();
             else if (attacking) stopAttack("Attack stopped.");
@@ -394,7 +404,7 @@ public class OverlayService extends Service {
         int pillBg = Color.rgb(245, 185, 66);  // #F5B942
 
         if (open) {
-            bubble.setBackground(bgStroke(pillBg, 25, Color.WHITE));
+            bubble.setBackground(pillBackground(pillBg));
             if (wizard2Bmp != null) {
                 bubbleImage.setImageBitmap(wizard2Bmp);
                 bubbleFallback.setVisibility(View.GONE);
@@ -420,7 +430,7 @@ public class OverlayService extends Service {
                 panel.setTranslationX(0f);
             }
         } else {
-            bubble.setBackground(bgStroke(pillBg, 25, Color.argb(80, 0, 0, 0)));
+            bubble.setBackground(pillBackground(pillBg));
             if (wizard1Bmp != null) {
                 bubbleImage.setImageBitmap(wizard1Bmp);
                 bubbleFallback.setVisibility(View.GONE);

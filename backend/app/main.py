@@ -801,8 +801,8 @@ async def _run_village(inputs: dict, notes: list[str]) -> dict:
             asyncio.run_coroutine_threadsafe(bus.broadcast(ev), loop).result()
 
         ctx = Ctx(emit=emit, llm=get_llm(), deadline=time.time() + config.RUN_TIME_LIMIT)
-        for n in notes:
-            emit(AgentEvent(agent="System", mode="village", type="system", content=n))
+        for n in notes:  # we are on the event loop here: await, never block on it (that deadlocks)
+            await bus.broadcast(AgentEvent(agent="System", mode="village", type="system", content=n))
         try:
             final = await asyncio.to_thread(run_village, inputs, ctx)
         except Exception as exc:

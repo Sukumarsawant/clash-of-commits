@@ -121,6 +121,27 @@ public class MarkerView extends View {
         }
     }
 
+    private final Paint sprite = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final android.graphics.RectF dst = new android.graphics.RectF();
+
+    /** Level-1 building art standing on its footprint at ~45% opacity. False (-> plain block) until the image
+     *  has downloaded, or when there is none for this type. */
+    private boolean drawSprite(Canvas c, JSONObject b, float[] xs, float[] ys) {
+        String url = b.optString("image", "");
+        if (url.isEmpty()) return false;
+        android.graphics.Bitmap bmp = ClashAssets.peekOrLoad(url, ui, this::invalidate);
+        if (bmp == null) return false;
+        float left = Math.min(Math.min(xs[0], xs[1]), Math.min(xs[2], xs[3]));
+        float right = Math.max(Math.max(xs[0], xs[1]), Math.max(xs[2], xs[3]));
+        float cx = (left + right) / 2, bottom = ys[2] - (ys[2] - ys[0]) * 0.12f;
+        float w = (right - left) * 1.12f, h = w * bmp.getHeight() / bmp.getWidth();
+        dst.set(cx - w / 2, bottom - h, cx + w / 2, bottom);
+        sprite.setAlpha(115);
+        c.drawBitmap(bmp, null, dst, sprite);
+        return true;
+    }
+
     /** Every building drawn as a little block where it should stand (base diamond + raised roof + name),
      *  walls as grey tiles, so the player can put each real building on top of its ghost. */
     private void drawPlacement(Canvas c, float w, float h, float dp) {
@@ -149,6 +170,7 @@ public class MarkerView extends View {
                     c.drawPath(base, ring);
                     continue;
                 }
+                if (ghost && drawSprite(c, b, xs, ys)) continue;   // real building art, low opacity
                 int col = categoryColor(b.optString("category"), b.optString("type"));
                 fill.setColor(col); fill.setAlpha(ghost ? 45 : 70);
                 c.drawPath(base, fill);
