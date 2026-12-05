@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
         int pad = dp(16);
         col.setPadding(pad, pad, pad, pad);
 
-        TextView title = text("⚔ WRIZZ", 22, Color.rgb(245, 158, 11));
+        TextView title = text("⚔ Lets Vrizz!!", 22, Color.rgb(245, 158, 11));
         col.addView(title);
         col.addView(text("Overlay for scouting: the agents on your PC read the base and suggest attacks "
                 + "with 1★ / 2★ / 3★ chances. It never taps or plays for you.", 13, Color.LTGRAY));

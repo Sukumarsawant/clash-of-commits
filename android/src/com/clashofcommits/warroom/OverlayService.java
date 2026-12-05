@@ -105,7 +105,7 @@ public class OverlayService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("WRIZZ overlay is running")
+                .setContentTitle("Lets Vrizz!! overlay is running")
                 .setContentText("Tap to change settings")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentIntent(open)
@@ -272,7 +272,8 @@ public class OverlayService extends Service {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("WRIZZ");
+        title.setText("Lets Vrizz!!");
+        title.setSingleLine(true);
         title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(14);
