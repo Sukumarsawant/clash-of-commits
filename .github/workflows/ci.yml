@@ -23,17 +23,17 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
       - name: Verify syntax and environment script
         run: |
           python -m compileall -q app scripts
           python scripts/check_env.py
       - name: Static check (unused imports and variables)
-        run: |
-          pip install ruff
-          ruff check --select F app scripts tests overlay.py
-      - name: Tests (no network and no API keys needed)
-        run: python -m pytest -q
+        run: ruff check app scripts tests overlay.py
+      - name: Tests with coverage (no network and no API keys needed)
+        run: python -m pytest -q --cov --cov-report=term-missing
+      - name: Dependency audit (known vulnerabilities)
+        run: pip-audit -r requirements.txt
 
   frontend:
     name: Frontend Lint & Build (Node 20)
