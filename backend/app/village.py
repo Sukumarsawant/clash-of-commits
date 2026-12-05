@@ -919,10 +919,23 @@ def apply_hud(v: Village, hud: dict, now: datetime) -> tuple[Village, list[str]]
     return (Village.model_validate({**v.model_dump(), **upd}) if upd else v), notes
 
 
+# level-1 building art for the overlay's ghost base (ClashKing asset host; same host the attack overlay uses).
+# Types without art (Builder Hut) are drawn as a plain block instead.
+IMAGE_SLUG = {"MultiArcherTower": "multi-archer_tower", "XBow": "x-bow", "ElixirCollector": "elixir_collector"}
+NO_IMAGE = {"BuilderHut", "Wall"}
+
+
+def image_url(btype: str, level: int = 1) -> str | None:
+    if btype in NO_IMAGE:
+        return None
+    slug = IMAGE_SLUG.get(btype) or re.sub(r"(?<!^)(?=[A-Z])", "_", btype).lower()
+    return f"https://assets.clashk.ing/buildings/home-village/{slug}/level_{level}.webp"
+
+
 def screen_markers(placement: list[PlacedBuilding], cal) -> list[dict]:
     """Each recommended building as a footprint diamond in screen fractions (u, v in 0..1)."""
     out = []
-    for p in placement:
+    for p in sorted(placement, key=lambda p: p.x + p.y):  # far to near: near sprites overlap far ones
         h = p.footprint / 2
         corners = [(p.x - h, p.y - h), (p.x + h, p.y - h), (p.x + h, p.y + h), (p.x - h, p.y + h)]
         pts = [cal.to_image(x, y) for x, y in corners]
@@ -930,6 +943,7 @@ def screen_markers(placement: list[PlacedBuilding], cal) -> list[dict]:
         out.append({"type": p.type, "category": p.category, "ring": p.ring,
                     "u": round(cx / cal.image_w, 4), "v": round(cy / cal.image_h, 4),
                     "poly": [[round(px / cal.image_w, 4), round(py / cal.image_h, 4)] for px, py in pts],
+                    "image": image_url(p.type),
                     "label": "" if p.type == "Wall" else SHORT.get(p.type, p.type[:3].upper())})
     return out
 

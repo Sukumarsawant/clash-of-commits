@@ -44,20 +44,41 @@ public class MainActivity extends Activity {
         int pad = dp(16);
         col.setPadding(pad, pad, pad, pad);
 
-        TextView title = text("⚔ Lets Vrizz!!", 22, Color.rgb(245, 158, 11));
-        col.addView(title);
-        col.addView(text("Overlay for scouting: the agents on your PC read the base and suggest attacks "
-                + "with 1★ / 2★ / 3★ chances. It never taps or plays for you.", 13, Color.LTGRAY));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        logo.setPadding(dp(3), dp(3), dp(3), dp(3));
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        ring.setColor(Color.rgb(245, 185, 66));
+        ring.setStroke(dp(2), Color.argb(90, 255, 255, 255));
+        logo.setBackground(ring);
+        logo.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        logo.setClipToOutline(true);
+        try (java.io.InputStream in = getAssets().open("wizard1.png")) {
+            logo.setImageBitmap(android.graphics.BitmapFactory.decodeStream(in));
+        } catch (Exception ignored) {
+        }
+        head.addView(logo, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView title = text("Lets Vrizz!!", 22, Color.WHITE);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(12), 0, 0, 0);
+        head.addView(title);
+        col.addView(head);
+        col.addView(text("Scouting, attack and defense overlay. The agents on your PC read the base and suggest "
+                + "attacks, upgrades and layouts. It never taps or plays for you.", 13, MUTED));
 
         col.addView(label("Backend URL (War Room server on your PC; LDPlayer: 10.0.2.2)"));
         url = edit(p.getString("url", Api.DEFAULT_URL));
         col.addView(url);
-        Button test = button("Test connection / load profiles");
+        Button test = button("Test connection / load profiles", false);
         test.setOnClickListener(v -> testConnection());
         col.addView(test);
 
         col.addView(label("Your army (saved profile or custom army)"));
         army = new Spinner(this);
+        army.setBackground(box());
         armies.add(p.getString("army", "profile: sample_attacker_th16.json"));
         army.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, armies));
         col.addView(army);
@@ -69,6 +90,7 @@ public class MainActivity extends Activity {
         col.addView(enemy);
         col.addView(label("Your village for DEFENSE PLAN (levels + builder timers; with an AI key the screen is read too)"));
         village = new Spinner(this);
+        village.setBackground(box());
         villages.add(p.getString("village", NO_VILLAGE));
         village.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, villages));
         col.addView(village);
@@ -80,6 +102,8 @@ public class MainActivity extends Activity {
         col.addView(opacityLabel);
         opacity = new SeekBar(this);
         opacity.setMax(70);  // 30%..100%
+        opacity.getProgressDrawable().setTint(Color.WHITE);
+        opacity.getThumb().setTint(Color.WHITE);
         opacity.setProgress(p.getInt("alpha", 70) - 30);
         opacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int v, boolean u) { showOpacity(); }
@@ -89,24 +113,24 @@ public class MainActivity extends Activity {
         col.addView(opacity);
         showOpacity();
 
-        Button perm = button("1) Allow 'display over other apps'");
+        Button perm = button("1. Allow 'display over other apps'", false);
         perm.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:" + getPackageName()))));
         col.addView(perm);
-        Button start = button("2) Start overlay and go back to the game");
+        Button start = button("2. Start overlay and go back to the game", true);
         start.setOnClickListener(v -> startOverlay());
         col.addView(start);
-        Button stop = button("Stop overlay");
+        Button stop = button("Stop overlay", false);
         stop.setOnClickListener(v -> stopService(new Intent(this, OverlayService.class)));
         col.addView(stop);
 
-        status = text("", 13, Color.LTGRAY);
+        status = text("", 13, MUTED);
         col.addView(status);
         col.addView(text("\nHow to scout: war map → open the enemy base → zoom fully out → tap SCOUT on the overlay.",
-                13, Color.LTGRAY));
+                13, MUTED));
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Color.rgb(17, 24, 39));
+        sv.setBackgroundColor(Color.BLACK);
         sv.addView(col);
         setContentView(sv);
         if (overlayShortcut(getIntent())) return;
@@ -168,7 +192,7 @@ public class MainActivity extends Activity {
     private void testConnection() {
         save();
         status.setText("Connecting to " + Api.base(this) + " …");
-        status.setTextColor(Color.LTGRAY);
+        status.setTextColor(MUTED);
         new Thread(() -> {
             String base = findBackend();
             try {
@@ -263,9 +287,19 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private static final int MUTED = Color.rgb(161, 161, 170);   // same zinc as the overlay's secondary text
+
+    private android.graphics.drawable.GradientDrawable box() {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(Color.argb(150, 0, 0, 0));
+        d.setCornerRadius(dp(8));
+        d.setStroke(Math.max(1, dp(1)), Color.argb(46, 255, 255, 255));
+        return d;
+    }
+
     private TextView label(String s) {
-        TextView t = text(s, 12, Color.rgb(156, 163, 175));
-        t.setPadding(0, dp(10), 0, 0);
+        TextView t = text(s, 12, MUTED);
+        t.setPadding(0, dp(12), 0, dp(2));
         return t;
     }
 
@@ -274,13 +308,26 @@ public class MainActivity extends Activity {
         e.setText(v);
         e.setSingleLine(true);
         e.setTextColor(Color.WHITE);
+        e.setTextSize(14);
+        e.setHintTextColor(Color.rgb(113, 113, 122));
+        e.setBackground(box());
+        e.setPadding(dp(12), dp(8), dp(12), dp(8));
         return e;
     }
 
-    private Button button(String s) {
+    /** primary = white fill / black text (like SCOUT THIS BASE); otherwise translucent black with a thin border. */
+    private Button button(String s, boolean primary) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setTextColor(primary ? Color.BLACK : Color.WHITE);
+        android.graphics.drawable.GradientDrawable d = box();
+        if (primary) { d.setColor(Color.WHITE); d.setStroke(0, 0); }
+        b.setBackground(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        lp.setMargins(0, dp(10), 0, 0);
+        b.setLayoutParams(lp);
         return b;
     }
 }

@@ -222,6 +222,36 @@ final class ClashAssets {
         loadUrl(view, urlFor(name, kind), ui);
     }
 
+    /** Bitmap if already downloaded, else null and a background download; `onReady` runs on the UI thread after it. */
+    static Bitmap peekOrLoad(String url, Handler ui, Runnable onReady) {
+        if (url == null || url.isEmpty()) return null;
+        Bitmap cached = CACHE.get(url);
+        if (cached != null || Boolean.TRUE.equals(FAILED.get(url)) || !LOADING.add(url)) return cached;
+        POOL.execute(() -> {
+            Bitmap bmp = null;
+            HttpURLConnection con = null;
+            try {
+                con = (HttpURLConnection) new URL(url).openConnection();
+                con.setConnectTimeout(5000);
+                con.setReadTimeout(7000);
+                if (con.getResponseCode() == 200) {
+                    try (InputStream in = con.getInputStream()) {
+                        bmp = BitmapFactory.decodeStream(in);
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (con != null) con.disconnect();
+            }
+            if (bmp == null) FAILED.put(url, Boolean.TRUE); else CACHE.put(url, bmp);
+            LOADING.remove(url);
+            ui.post(onReady);
+        });
+        return null;
+    }
+
+    private static final java.util.Set<String> LOADING = ConcurrentHashMap.newKeySet();
+
     static void loadUrl(ImageView view, String url, Handler ui) {
         if (url == null || url.isEmpty()) {
             view.setImageDrawable(null);

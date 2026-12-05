@@ -191,11 +191,14 @@ def test_rank_upgrade_rows_picks_and_says_wait():
             {"name": "Mystery Thing", "box": [300, 100, 350, 400]}]
     v = sample(1).model_copy(update={"rules": ["no hero upgrades during CWL"],
                                      "war": WarSchedule(type="CWL", battle_start="2026-12-06T08:00:00Z")})
-    out = vg.rank_upgrade_rows(rows, v, NOW)
+    out = vg.rank_upgrade_rows(rows, v, NOW)   # 100h defense, CWL attacks in 20h: it would be broken in the war
+    assert out["verdict"] == "wait" and {r["type"]: r["war_clash"] for r in out["ranked"]}["AirDefense"]
+    calm = v.model_copy(update={"war": WarSchedule()})
+    out = vg.rank_upgrade_rows(rows, calm, NOW)
     assert out["verdict"] == "upgrade" and out["best"]["type"] == "AirDefense"
-    assert [r["type"] for r in out["ranked"]] == ["AirDefense", "Archer Queen"]  # unknown row dropped
+    assert sorted(r["type"] for r in out["ranked"]) == ["AirDefense", "Archer Queen"]  # unknown row dropped
     busy = v.model_copy(update={"builders": [{"id": 1, "busy_until": "2026-12-09T00:00:00Z", "task": "x"}]})
-    assert vg.rank_upgrade_rows(rows, busy, NOW)["verdict"] == "wait"
+    assert vg.rank_upgrade_rows(rows, busy.model_copy(update={"war": WarSchedule()}), NOW)["verdict"] == "wait"
 
 
 def test_moves_and_layout_steps():
@@ -256,3 +259,13 @@ def test_base_needs_pick_the_weaker_side():
             {"name": "Cannon", "level": 22, "cost": 100, "resource": "gold", "hours": 10, "box": [60, 1, 90, 50]}]
     out = vg.rank_upgrade_rows(rows, weak_air.model_copy(update={"war": WarSchedule()}), NOW)
     assert out["best"]["type"] == "AirDefense"
+
+
+def test_markers_carry_level1_building_art():
+    placed, _ = vg.place(Village(town_hall=16))
+    m = vg.screen_markers(placed, vg.default_calibration(1280, 720))
+    by = {x["type"]: x for x in m}
+    assert by["TownHall"]["image"].endswith("/buildings/home-village/town_hall/level_1.webp")
+    assert by["XBow"]["image"].endswith("/x-bow/level_1.webp")
+    assert by["MultiArcherTower"]["image"].endswith("/multi-archer_tower/level_1.webp")
+    assert by["BuilderHut"]["image"] is None and by["Wall"]["image"] is None
