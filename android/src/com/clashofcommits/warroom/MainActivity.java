@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         head.addView(logo, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = text("War Room", 22, Color.WHITE);
+        TextView title = text("Vizzard", 22, Color.WHITE);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setPadding(dp(12), 0, 0, 0);
         head.addView(title);
@@ -76,24 +76,20 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> testConnection());
         col.addView(test);
 
-        col.addView(label("Your army (saved profile or custom army)"));
         army = new Spinner(this);
         army.setBackground(box());
         armies.add(p.getString("army", "profile: sample_attacker_th16.json"));
         army.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, armies));
-        col.addView(army);
         col.addView(label("…or your player tag (live from the CoC API, overrides the profile)"));
         tag = edit(p.getString("tag", ""));
         col.addView(tag);
         col.addView(label("Enemy player tag (optional: TH + heroes)"));
         enemy = edit(p.getString("enemy", ""));
         col.addView(enemy);
-        col.addView(label("Your village for DEFENSE PLAN (levels + builder timers; with an AI key the screen is read too)"));
         village = new Spinner(this);
         village.setBackground(box());
         villages.add(p.getString("village", NO_VILLAGE));
         village.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, villages));
-        col.addView(village);
         col.addView(label("Rules, comma separated (e.g. no air attacks, avoid lalo)"));
         rules = edit(p.getString("rules", ""));
         col.addView(rules);
@@ -124,7 +120,8 @@ public class MainActivity extends Activity {
         stop.setOnClickListener(v -> stopService(new Intent(this, OverlayService.class)));
         col.addView(stop);
 
-        status = text("", 13, MUTED);
+        status = text("", 13, STATUS);
+        status.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         col.addView(status);
         col.addView(text("\nHow to scout: war map → open the enemy base → zoom fully out → tap SCOUT on the overlay.",
                 13, MUTED));
@@ -190,7 +187,7 @@ public class MainActivity extends Activity {
     private void testConnection() {
         save();
         status.setText("Connecting to " + Api.base(this) + " …");
-        status.setTextColor(MUTED);
+        status.setTextColor(STATUS);
         new Thread(() -> {
             String base = findBackend();
             try {
@@ -225,7 +222,7 @@ public class MainActivity extends Activity {
                     int vi = vItems.indexOf(keepV);
                     if (vi >= 0) village.setSelection(vi);
                     status.setText(msg + (Settings.canDrawOverlays(this) ? "" : "\nOverlay permission not granted yet (button 1)."));
-                    status.setTextColor(Color.rgb(34, 197, 94));
+                    status.setTextColor(STATUS);
                 });
             } catch (Exception e) {
                 ui.post(() -> {
@@ -285,11 +282,13 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private static final int STATUS = Color.rgb(228, 228, 231);   // connection / status lines
+    private static final int FIELD = Color.rgb(28, 28, 31);          // input boxes and secondary buttons: a hair off black
     private static final int MUTED = Color.rgb(161, 161, 170);   // same zinc as the overlay's secondary text
 
     private android.graphics.drawable.GradientDrawable box() {
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setColor(Color.argb(150, 0, 0, 0));
+        d.setColor(FIELD);
         d.setCornerRadius(dp(8));
         d.setStroke(Math.max(1, dp(1)), Color.argb(46, 255, 255, 255));
         return d;

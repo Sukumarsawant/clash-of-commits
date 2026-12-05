@@ -98,7 +98,7 @@ def main() -> int:
     if not ks.exists():
         run(keytool, "-genkeypair", "-keystore", str(ks), "-storepass", "android", "-keypass", "android",
             "-alias", "warroom", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
-            "-dname", "CN=CoC War Room Debug")
+            "-dname", "CN=Vizzard Debug")
     out = BUILD / "coc-war-room.apk"
     run(tool("apksigner"), "sign", "--ks", str(ks), "--ks-pass", "pass:android", "--key-pass", "pass:android",
         "--out", str(out), str(BUILD / "aligned.apk"))

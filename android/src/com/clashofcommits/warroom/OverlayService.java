@@ -100,7 +100,7 @@ public class OverlayService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("CoC War Room overlay is running")
+                .setContentTitle("Vizzard overlay is running")
                 .setContentText("Tap to change settings")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentIntent(open)
@@ -226,7 +226,7 @@ public class OverlayService extends Service {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("War Room");
+        title.setText("Vizzard");
         title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(14);
@@ -250,7 +250,8 @@ public class OverlayService extends Service {
         panel.addView(header);
 
         status = new TextView(this);
-        status.setTextColor(Color.rgb(161, 161, 170));
+        status.setTextColor(Color.rgb(228, 228, 231));
+        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         status.setTextSize(11);
         status.setPadding(0, dp(3), 0, dp(2));
         status.setText("Open the enemy base, zoom fully out, then SCOUT.");
@@ -517,6 +518,7 @@ public class OverlayService extends Service {
         int next = a >= 90 ? 40 : a >= 70 ? 90 : a >= 55 ? 70 : 55;
         Api.prefs(this).edit().putInt("alpha", next).apply();
         applyAlpha();
+        if (markers != null) markers.invalidate();   // the ghost base art follows the opacity too
         status.setText("Opacity " + next + "%");
     }
 
@@ -531,7 +533,7 @@ public class OverlayService extends Service {
         e.setTextSize(11.5f);
         e.setTextColor(Color.WHITE);
         e.setHintTextColor(Color.rgb(113, 113, 122));
-        e.setBackground(bgStroke(Color.argb(145, 0, 0, 0), 6, Color.argb(30, 255, 255, 255)));
+        e.setBackground(bgStroke(Color.rgb(28, 28, 31), 6, Color.argb(30, 255, 255, 255)));
         e.setPadding(dp(8), dp(4), dp(8), dp(4));
         e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32));
@@ -905,7 +907,7 @@ public class OverlayService extends Service {
         scoutBtn.setVisibility(View.VISIBLE);
         scoutBtn.setText("SCOUT THIS BASE");
         applyAlpha();
-        status.setTextColor(Color.rgb(161, 161, 170));
+        status.setTextColor(Color.rgb(228, 228, 231));
         status.setText("Scouting cancelled.");
         clearContent();
     }
@@ -969,7 +971,7 @@ public class OverlayService extends Service {
         scoutBtn.setVisibility(View.GONE);
         rescoutBtn.setVisibility(View.VISIBLE);
         lastRunId = r.optInt("run_id", -1);
-        status.setTextColor(Color.rgb(34, 197, 94));
+        status.setTextColor(Color.rgb(228, 228, 231));
         status.setText("Scouting completed. Train this army, then START ATTACK.");
         clearContent();
         try {
@@ -1136,7 +1138,7 @@ public class OverlayService extends Service {
         defenseMenu.setVisibility(show ? View.VISIBLE : View.GONE);
         defenseBtn.setText(show ? "DEFENSE  ▴" : "DEFENSE  ▾");
         if (show) {
-            status.setTextColor(Color.rgb(161, 161, 170));
+            status.setTextColor(Color.rgb(228, 228, 231));
             status.setText("Upgrade Suggestions: the best upgrade right now.\n"
                     + "Layout Overlay: ghost of the ideal base to build under (open a layout, zoom out).");
         }
@@ -1158,7 +1160,7 @@ public class OverlayService extends Service {
         if (busy || attacking) return;
         busy = true;
         saveFields();
-        status.setTextColor(Color.rgb(161, 161, 170));
+        status.setTextColor(Color.rgb(228, 228, 231));
         status.setText("Hiding overlay and capturing your screen…");
         if (markers != null) markers.setVisibility(View.INVISIBLE);
         hideForCapture();
@@ -1273,7 +1275,7 @@ public class OverlayService extends Service {
             String verdict = r.optString("verdict");
             if (mk != null) {
                 showGuide(new JSONArray().put(mark(mk.optDouble("u"), mk.optDouble("v"), mk.optString("label"), "to")));
-                status.setTextColor(Color.rgb(34, 197, 94));
+                status.setTextColor(Color.rgb(228, 228, 231));
                 status.setText("Tap the circled upgrade, then Upgrade at the bottom and confirm. NEXT = check again.");
             } else {
                 showGuide(new JSONArray());
@@ -1298,11 +1300,13 @@ public class OverlayService extends Service {
             ensureMarkers();
             markers.setPlacement(m);
             markers.setGhost(true);
+            markerLp.alpha = 1f;   // the ghost's own opacity follows the ◐ button (MarkerView.ghostAlpha)
+            try { wm.updateViewLayout(markers, markerLp); } catch (Exception ignored) {}
             guideRow.setVisibility(View.VISIBLE);
             backBtn.setVisibility(View.GONE);
             nextBtn.setVisibility(View.VISIBLE);
             nextBtn.setText("REALIGN");
-            status.setTextColor(Color.rgb(34, 197, 94));
+            status.setTextColor(Color.rgb(228, 228, 231));
             status.setText("Ghost base shown. Drag each real building (from the tray or the village) onto its ghost: "
                     + "red defense, purple army, yellow resource, cyan walls. Not lined up? Zoom out fully and press REALIGN.");
             tts.speak("Ghost base ready. Drag your buildings under it.", TextToSpeech.QUEUE_FLUSH, null, "lay");
@@ -1393,7 +1397,7 @@ public class OverlayService extends Service {
         try { wm.removeView(fit); } catch (Exception ignored) {}
         fit = null;
         attackBtn.setText(attacking ? "STOP ATTACK" : "START ATTACK");
-        status.setTextColor(Color.rgb(212, 212, 216));
+        status.setTextColor(Color.rgb(228, 228, 231));
         status.setText("Corners locked. Tap ⌖ if you zoom or pan.");
         Runnable next = afterFit;
         afterFit = null;
@@ -1461,7 +1465,7 @@ public class OverlayService extends Service {
         if (attackSteps == null) attackSteps = new JSONArray();
         attackBtn.setEnabled(true);
         attackBtn.setText("STOP ATTACK");
-        status.setTextColor(Color.rgb(212, 212, 216));
+        status.setTextColor(Color.rgb(228, 228, 231));
         status.setText("Deploy your first unit: timer starts on your first touch.");
         clearContent();
 
@@ -1583,6 +1587,6 @@ public class OverlayService extends Service {
         }
         attackBtn.setText("START ATTACK");
         status.setText(msg);
-        status.setTextColor(Color.rgb(34, 197, 94));
+        status.setTextColor(Color.rgb(228, 228, 231));
     }
 }

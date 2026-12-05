@@ -121,14 +121,29 @@ public class MarkerView extends View {
         }
     }
 
+    /** Sprite opacity follows the panel's opacity button (◐): 30%..100% setting -> 20%..65% art. */
+    private int ghostAlpha() {
+        int a = Api.prefs(getContext()).getInt("alpha", 70);
+        return Math.round(255 * 0.65f * Math.max(0.3f, Math.min(1f, a / 100f)));
+    }
+
     private final Paint sprite = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final android.graphics.RectF dst = new android.graphics.RectF();
 
     /** Level-1 building art standing on its footprint at ~45% opacity. False (-> plain block) until the image
      *  has downloaded, or when there is none for this type. */
+    /** Art for types an older backend sent no URL for: walls and the Builder Hut. */
+    private static String fallbackUrl(String type) {
+        String base = "https://assets.clashk.ing/buildings/home-village/";
+        if ("Wall".equals(type)) return base + "wall/level_1.webp";
+        if ("BuilderHut".equals(type)) return base + "builder%27s_hut/level_1.webp";
+        return "";
+    }
+
     private boolean drawSprite(Canvas c, JSONObject b, float[] xs, float[] ys) {
         String url = b.optString("image", "");
+        if (url.isEmpty()) url = fallbackUrl(b.optString("type"));
         if (url.isEmpty()) return false;
         android.graphics.Bitmap bmp = ClashAssets.peekOrLoad(url, ui, this::invalidate);
         if (bmp == null) return false;
@@ -137,7 +152,7 @@ public class MarkerView extends View {
         float cx = (left + right) / 2, bottom = ys[2] - (ys[2] - ys[0]) * 0.12f;
         float w = (right - left) * 1.12f, h = w * bmp.getHeight() / bmp.getWidth();
         dst.set(cx - w / 2, bottom - h, cx + w / 2, bottom);
-        sprite.setAlpha(115);
+        sprite.setAlpha(ghostAlpha());
         c.drawBitmap(bmp, null, dst, sprite);
         return true;
     }
@@ -164,6 +179,7 @@ public class MarkerView extends View {
                 for (int k = 1; k < 4; k++) base.lineTo(xs[k], ys[k]);
                 base.close();
                 if (wall) {
+                    if (ghost && drawSprite(c, b, xs, ys)) continue;
                     fill.setColor(WALL); fill.setAlpha(ghost ? 150 : 200);
                     c.drawPath(base, fill);
                     ring.setColor(WALL); ring.setAlpha(255); ring.setStrokeWidth(1.2f * dp);

@@ -920,9 +920,10 @@ def apply_hud(v: Village, hud: dict, now: datetime) -> tuple[Village, list[str]]
 
 
 # level-1 building art for the overlay's ghost base (ClashKing asset host; same host the attack overlay uses).
-# Types without art (Builder Hut) are drawn as a plain block instead.
-IMAGE_SLUG = {"MultiArcherTower": "multi-archer_tower", "XBow": "x-bow", "ElixirCollector": "elixir_collector"}
-NO_IMAGE = {"BuilderHut", "Wall"}
+# A type with no art is drawn as a plain block instead (NO_IMAGE).
+IMAGE_SLUG = {"MultiArcherTower": "multi-archer_tower", "XBow": "x-bow", "ElixirCollector": "elixir_collector",
+              "BuilderHut": "builder%27s_hut"}
+NO_IMAGE: set[str] = set()
 
 
 def image_url(btype: str, level: int = 1) -> str | None:

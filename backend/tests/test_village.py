@@ -268,4 +268,5 @@ def test_markers_carry_level1_building_art():
     assert by["TownHall"]["image"].endswith("/buildings/home-village/town_hall/level_1.webp")
     assert by["XBow"]["image"].endswith("/x-bow/level_1.webp")
     assert by["MultiArcherTower"]["image"].endswith("/multi-archer_tower/level_1.webp")
-    assert by["BuilderHut"]["image"] is None and by["Wall"]["image"] is None
+    assert by["BuilderHut"]["image"].endswith("/builder%27s_hut/level_1.webp")
+    assert by["Wall"]["image"].endswith("/wall/level_1.webp")
