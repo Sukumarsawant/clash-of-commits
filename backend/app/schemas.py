@@ -360,6 +360,10 @@ class Village(BaseModel):
     troops: list[dict] = Field(default_factory=list)
     war: WarSchedule = Field(default_factory=WarSchedule)
     rules: list[str] = Field(default_factory=list)
+    # filled by the own-village scout (Village Finder): what the game itself offers right now
+    upgradable: list[dict] = Field(default_factory=list)        # Build list rows: {name, level (to), cost, resource, hours}
+    lab_options: list[dict] = Field(default_factory=list)       # Laboratory rows: same shape
+    scouted_at: str | None = None
 
 
 class ResourceStatus(BaseModel):
@@ -460,3 +464,12 @@ class VillageScoutRequest(VillageRequest):
     image_file: str | None = None
     capture_source: str | None = None   # auto | adb | window
     background: bool = False            # True: return {"job"} at once, poll GET /jobs/{job} (overlays)
+
+
+class SelfScoutRequest(VillageRequest):
+    """Overlay 'Scout My Village': screenshots taken during the guided scout (all read-only)."""
+    home_file: str | None = None            # the home village screen (resource bar, builder counter, buildings)
+    builders_file: str | None = None        # the builder panel (busy builders and time left); optional
+    build_files: list[str] = Field(default_factory=list)   # screens of the scrolled Build list
+    lab_files: list[str] = Field(default_factory=list)     # screens of the Laboratory
+    background: bool = False

@@ -704,6 +704,7 @@ def weights(village: Village, prog: dict[str, float], res: list[ResourceStatus],
 
 def candidates(village: Village, now: datetime) -> list[dict]:
     th = village.town_hall
+    real_rows = {(canon(r["name"]) or r["name"], r.get("level")): r for r in village.upgradable if r.get("name")}
     out: list[dict] = []
     seen: dict[str, int] = {}
     for b in village.buildings:
@@ -717,8 +718,12 @@ def candidates(village: Village, now: datetime) -> list[dict]:
         mx = max_level(b.type, th)
         if mx and b.level < mx:
             res, cost, hours = upgrade_cost(b.type, b.level + 1)
+            real = real_rows.get((b.type, b.level + 1))   # read from the game's own Build list by the scout
+            if real:
+                res, cost, hours = real.get("resource") or res, real.get("cost") or cost, real.get("hours") or hours
             out.append({"id": f"{b.type}#{idx}", "building": b.type, "category": category(b.type), "new": False,
-                        "from": b.level, "to": b.level + 1, "max": mx, "resource": res, "cost": cost, "hours": hours})
+                        "from": b.level, "to": b.level + 1, "max": mx, "resource": res, "cost": cost, "hours": hours,
+                        "verified": bool(real)})
     if village.buildings:  # buildings this TH unlocks that the player hasn't built yet
         for t in all_types():
             if t in NOT_BUILT or t not in data()["upgrades"]:
@@ -736,7 +741,15 @@ def candidates(village: Village, now: datetime) -> list[dict]:
         res, cost, hours = hero_cost(h["name"], lv + 1)
         out.append({"id": f"{h['name']}#1", "building": h["name"], "category": "hero", "new": False, "from": lv,
                     "to": lv + 1, "max": mx, "resource": res, "cost": cost, "hours": hours})
-    for t in village.troops:  # Laboratory research: one troop level at a time, in the lab slot
+    for r in village.lab_options:  # what the Laboratory itself offers (read by the scout): real cost and time
+        lv = r.get("level")
+        if not r.get("name") or not lv:
+            continue
+        res, cost, hours = lab_cost(lv)
+        out.append({"id": f"{r['name']}#lab", "building": r["name"], "category": "army", "new": False, "from": lv - 1,
+                    "to": lv, "max": lv, "resource": r.get("resource") or res, "cost": r.get("cost") or cost,
+                    "hours": r.get("hours") or hours, "lab": True, "verified": True})
+    for t in [] if village.lab_options else village.troops:  # else: estimate from troop levels (API / file)
         lv, mx = t.get("level", 0), t.get("maxLevel") or 0
         if lv >= mx:
             continue
@@ -830,6 +843,9 @@ def sequence(village: Village, now: datetime, war: WarSchedule, w: dict[str, flo
                              f"{c['building']} for the {war.type} attacks")
             score, reasons = _score(c, w, fill, cap, start, end, now, war, battle, b_end, rules, wait_days)
             reasons += extra
+            if c.get("verified"):
+                score += 0.5
+                reasons.append("+0.50 offered by the game right now (cost and time read from your own screen)")
             if c.get("lab"):
                 if battle and war.type != "none" and (battle - now) <= timedelta(days=WAR_NEAR_DAYS)                         and end > battle and start < b_end:
                     score -= 8.0
@@ -1322,4 +1338,66 @@ def make_alerts(plan, now: datetime, soon_minutes: int = 30) -> list[dict]:
         for i in plan.issues:
             if "battle day" in i.message or "attacks" in i.message:
                 out.append({"kind": "war", "key": f"war:{i.scenario}:{i.message[:40]}", "text": f"War soon: {i.message}"})
+    return out
+
+
+# ---------- own-village scout ----------
+
+def build_snapshot(base: Village, hud: dict | None, seen: list | None, th: int | None, busy_rows: list[dict] | None,
+                   build_rows: list[dict], lab: dict | None, now: datetime) -> tuple[Village, dict]:
+    """Everything the own-village scout read -> one Village (for the planner and the Village Finder) + a summary.
+    hud: resource bar / builder counter; seen: buildings with levels and positions; busy_rows: the builder panel;
+    build_rows: the (merged) Build list; lab: the Laboratory screen. Anything not read keeps the base value."""
+    v = base
+    if hud:
+        v, _ = apply_hud(v, hud, now)
+    upd: dict = {"scouted_at": iso(now)}
+    if th:
+        upd["town_hall"] = th
+    if seen:
+        upd["buildings"] = list(seen)
+    if busy_rows is not None:
+        total = max((hud or {}).get("builders_total") or 0, len(v.builders), len(busy_rows))
+        free = (hud or {}).get("builders_free")
+        n_busy = len(busy_rows) if free is None else max(len(busy_rows), total - free)
+        builders = []
+        for i in range(1, total + 1):
+            if i <= len(busy_rows):
+                r = busy_rows[i - 1]
+                builders.append({"id": i, "busy_until": iso(now + timedelta(hours=r["hours_left"])), "task": r["task"]})
+            elif i <= n_busy:   # busy per the counter but its row wasn't read: assume a day
+                builders.append({"id": i, "busy_until": iso(now + timedelta(days=1)), "task": "unknown"})
+            else:
+                builders.append({"id": i})
+        upd["builders"] = builders
+    if lab is not None:
+        cur = lab.get("researching")
+        upd["laboratory"] = {"busy_until": iso(now + timedelta(hours=cur["hours_left"])) if cur else None,
+                             "task": cur["name"] if cur else None}
+        upd["lab_options"] = [r for r in lab.get("rows", []) if r.get("name") and r.get("level")]
+    if build_rows:
+        upd["upgradable"] = [{k: r.get(k) for k in ("name", "level", "cost", "resource", "hours")} for r in build_rows]
+    v = Village.model_validate({**v.model_dump(), **upd})
+    st = builder_status(v, now)
+    lb = lab_status(v, now)
+    summary = {"town_hall": v.town_hall, "buildings": len(v.buildings), "resources": v.resources,
+               "builders_total": len(st), "builders_free": sum(not b.busy for b in st),
+               "lab_idle": lb.idle, "lab_task": lb.task, "upgradable": len(v.upgradable),
+               "lab_options": len(v.lab_options), "scouted_at": v.scouted_at}
+    return v, summary
+
+
+def scout_lines(v: Village, summary: dict, now: datetime) -> list[str]:
+    res = {r.resource: r for r in resource_status(v)}
+    out = ["Village scouted and saved (Village Finder).",
+           f"TH{v.town_hall}, {summary['buildings']} buildings read."]
+    out.append("STORAGES  " + ", ".join(f"{LABEL[k]} {_fmt_amount(r.amount)}/{_fmt_amount(r.cap)} ({r.status})"
+                                       for k, r in res.items()))
+    out.append(f"BUILDERS  {summary['builders_free']}/{summary['builders_total']} free")
+    lb = lab_status(v, now)
+    out.append("LAB  idle now" if lb.idle else f"LAB  busy until {lb.free_at[5:16].replace('T', ' ')} ({lb.task})")
+    out.append(f"UPGRADABLE  {summary['upgradable']} buildings in your Build list, {summary['lab_options']} Laboratory options")
+    for r in v.upgradable[:8]:
+        out.append(f"  {r['name']} -> {r.get('level')}  {_fmt_amount(r['cost']) if r.get('cost') else '?'} "
+                   f"{LABEL.get(r.get('resource') or 'gold', '')}, {_fmt_hours(r['hours']) if r.get('hours') else '?'}")
     return out

@@ -12,13 +12,14 @@ from PIL import Image, UnidentifiedImageError
 
 from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, redline, tactics, vision
 from app import village as village_mod
+from app import village_finder
 from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
 from app.graph import run_battle, run_village
 from app.guardrails import RunCancelled, control
 from app.llm import get_llm, llm_configured, providers_from_config
-from app.schemas import AgentEvent, AttackRequest, BaseLayout, Calibration, OutcomeRequest, RunRequest, Scenario, ScoutRequest, VillageRequest, VillageBuilding, VillagePlan, VillageScoutRequest, WarSchedule
+from app.schemas import AgentEvent, AttackRequest, BaseLayout, Calibration, OutcomeRequest, RunRequest, Scenario, ScoutRequest, SelfScoutRequest, VillageRequest, VillageBuilding, VillagePlan, VillageScoutRequest, WarSchedule
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
@@ -561,10 +562,17 @@ def _resolve_village(req: VillageRequest, allow_empty: bool = False) -> dict:
             v = req.village
         elif req.village_file:
             v = village_mod.load(_read_json("villages", req.village_file))
-        elif allow_empty:  # the overlay reads the village from the screen
-            v = village_mod.Village(town_hall=1)
         else:
-            raise HTTPException(400, "give a village: village_file or village")
+            snap = village_finder.latest()      # the Village Finder: your last scout of your own village
+            if snap is not None:
+                v = village_mod.Village.model_validate(snap["village"])
+                notes.append(f"Village from your last scout ({village_finder.age_days(snap):.1f} days old).")
+            elif config.VILLAGE_FILE:
+                v = village_mod.load(_read_json("villages", config.VILLAGE_FILE))
+            elif allow_empty:  # the overlay reads the village from the screen
+                v = village_mod.Village(town_hall=1)
+            else:
+                raise HTTPException(400, "give a village: village_file or village (or scout your village first)")
     except ValueError as exc:
         raise HTTPException(400, f"village invalid: {exc}")
     if req.player_tag:  # live TH / heroes / troops, and the real war schedule of the player's clan
@@ -895,8 +903,9 @@ async def _watch_tick() -> int:
     _watch["last"] = time.time()
     try:
         found = await asyncio.to_thread(_watch_plan_blocking, req)
-    except Exception:  # noqa: BLE001 - a failed API call or bad file must never kill the loop
-        return 0
+    except Exception:  # noqa: BLE001 - a failed API call or no village yet must never kill the loop
+        found = []
+    found += village_finder.scout_alert()    # "scout your village again" every SCOUT_REMINDER_DAYS
     return _push_alerts(found)
 
 
@@ -917,9 +926,7 @@ async def _start_autopilot() -> None:
 async def village_watch(req: VillageRequest, interval_min: float | None = None):
     """Start (or change) the autopilot: re-plan this village every `interval_min` minutes (default from
     VILLAGE_AUTOPILOT_MINUTES, min 5) and queue reminders for GET /village/alerts. Plans once right away."""
-    if not req.village_file and req.village is None and config.VILLAGE_FILE:
-        req = req.model_copy(update={"village_file": config.VILLAGE_FILE})
-    _resolve_village(req)   # reject a bad village now, not silently later
+    _resolve_village(req, allow_empty=True)   # a bad village file is rejected now; none at all is fine (reminds to scout)
     iv = config.VILLAGE_AUTOPILOT_MINUTES if interval_min is None else interval_min
     _watch.update(req=req, interval=max(5.0, iv) if iv > 0 else 0.0, last=0.0)
     return {"ok": True, "interval_min": _watch["interval"], "new_alerts": await _watch_tick()}
@@ -929,6 +936,86 @@ async def village_watch(req: VillageRequest, interval_min: float | None = None):
 def village_alerts(after: int = 0):
     return {"alerts": [a for a in _alerts if a["id"] > after], "next": len(_alerts),
             "watching": _watch["req"] is not None}
+
+
+# ---------- Village Finder: scout MY village and keep it ----------
+
+@app.post("/village/self-scout")
+async def village_self_scout(req: SelfScoutRequest):
+    """Overlay 'Scout My Village'. Reads the screens taken during the guided scout (home screen, builder panel,
+    Build list, Laboratory) with AI vision, builds one snapshot of your village and saves it in the database
+    (Village Finder). Expensive (several vision reads), so it is done on demand and every ~2 days."""
+    if req.background:
+        return _start_job(lambda progress: _self_scout(req, progress))
+    return await _self_scout(req, lambda _m: None)
+
+
+async def _self_scout(req: SelfScoutRequest, progress) -> dict:
+    llm = get_llm()
+    if llm is None:
+        raise HTTPException(400, "scouting your village reads screenshots with AI: set LLM1_API_KEY (or GEMINI_API_KEY)")
+    if not (req.home_file or req.builders_file or req.build_files or req.lab_files):
+        raise HTTPException(400, "no screens to read")
+    inputs = _resolve_village(req, allow_empty=True)
+    base = inputs["village"]
+    now = inputs.get("now") or datetime.now(timezone.utc)
+
+    def img(name: str) -> bytes:
+        return _input_path("bases", name).read_bytes()
+    notes: list[str] = list(inputs.pop("notes", []))
+    jobs: dict[str, object] = {}
+    if req.home_file:
+        home = img(req.home_file)
+        jobs["hud"] = _vision(vision.read_village_hud, home, llm, what="the resource bar")
+        jobs["layout"] = _vision(vision.read_base, home, IMAGE_EXT[Path(req.home_file).suffix.lower()], llm,
+                                 req.home_file, what="the buildings")
+    if req.builders_file:
+        jobs["busy"] = _vision(vision.read_builders_panel, img(req.builders_file), llm, what="the builder panel")
+    for i, n in enumerate(req.build_files):
+        jobs[f"build{i}"] = _vision(vision.read_upgrade_list, img(n), llm, what=f"Build list screen {i + 1}")
+    for i, n in enumerate(req.lab_files):
+        jobs[f"lab{i}"] = _vision(vision.read_lab_screen, img(n), llm, what=f"Laboratory screen {i + 1}")
+    await _say(progress, f"Reading {len(jobs)} screen(s) of your village (AI vision, this is the slow part)…")
+    done = dict(zip(jobs, await asyncio.gather(*jobs.values())))
+    for _k, (_res, err) in done.items():
+        if err:
+            notes.append(err)
+    get = lambda k: done[k][0] if k in done else None  # noqa: E731
+    layout = get("layout")
+    seen = [VillageBuilding(type=d.type, level=d.level or 1, x=d.x, y=d.y) for d in layout.defenses] if layout else None
+    build_pages = [get(f"build{i}") for i in range(len(req.build_files)) if get(f"build{i}") is not None]
+    build_rows = village_mod.merge_rows(build_pages) if build_pages else []
+    lab_pages = [get(f"lab{i}") for i in range(len(req.lab_files)) if get(f"lab{i}") is not None]
+    lab = None
+    if lab_pages:
+        rows = village_mod.merge_rows([[{**r, "name": r["name"]} for r in p["rows"]] for p in lab_pages])
+        lab = {"researching": next((p["researching"] for p in lab_pages if p["researching"]), None),
+               "rows": [{k: r.get(k) for k in ("name", "level", "cost", "resource", "hours")} for r in rows]}
+    await _say(progress, "Saving your village in the Village Finder…")
+    v, summary = village_mod.build_snapshot(base, get("hud"), seen, layout.town_hall if layout else None,
+                                            get("busy"), build_rows, lab, now)
+    if v.town_hall <= 1:
+        raise HTTPException(422, "couldn't read your Town Hall level: scout from the home screen first")
+    sid = village_finder.save(v.model_dump(), summary)
+    lines = village_mod.scout_lines(v, summary, now)
+    await _say(progress, f"Village saved (snapshot #{sid}).")
+    return {"id": sid, "summary": summary, "lines": lines, "notes": notes}
+
+
+@app.get("/village/snapshot")
+def village_snapshot():
+    """The Village Finder's latest scout of your own village (summary + how old it is), or none."""
+    snap = village_finder.latest()
+    if snap is None:
+        return {"snapshot": None, "scout_due": True}
+    age = village_finder.age_days(snap)
+    return {"snapshot": {"id": snap["id"], "ts": snap["ts"], "age_days": round(age, 2), **snap["summary"]},
+            "scout_due": age >= config.SCOUT_REMINDER_DAYS}
+
+
+@app.get("/village/snapshots")
+def village_snapshots(limit: int = 20):
+    return {"snapshots": village_finder.history(limit)}
 
 
 @app.post("/village/layout-guide")

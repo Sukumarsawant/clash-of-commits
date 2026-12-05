@@ -338,3 +338,55 @@ def read_tray(image: bytes, llm) -> list[dict]:
         if isinstance(it, dict) and isinstance(it.get("name"), str) and _box(it.get("box")):
             out.append({"name": it["name"][:40], "box": _box(it["box"])})
     return out[:60]
+
+
+# ---------- own-village scout: builders panel and Laboratory ----------
+
+def _hours(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 24 * 60 else None
+
+
+def read_builders_panel(image: bytes, llm) -> list[dict]:
+    """The panel opened by tapping the builder counter: one row per BUSY builder with its remaining time."""
+    small, mime = shrink(image)
+    resp = llm.json("Clash of Clans: the list of builders (opened from the builder counter at the top). For every "
+                    "builder that is busy read what it builds and the time left. Return compact JSON only: "
+                    "{\"busy\": [{\"task\": str, \"hours_left\": number}]}. Convert days/hours/minutes to hours. "
+                    "No other text.", image=small, mime=mime, vision=True)
+    rows = resp.get("busy") if isinstance(resp, dict) else None
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        h = _hours(r.get("hours_left")) if isinstance(r, dict) else None
+        if h is not None and isinstance(r.get("task"), str):
+            out.append({"task": r["task"][:40], "hours_left": h})
+    return out[:8]
+
+
+def read_lab_screen(image: bytes, llm) -> dict:
+    """The Laboratory research screen: what is being researched now (time left) and every troop / spell that can
+    be upgraded (level it goes to, cost, resource, duration)."""
+    small, mime = shrink(image)
+    resp = llm.json("Clash of Clans Laboratory screen. Read (1) the research in progress, if any: its name and time "
+                    "left; (2) every troop/spell/siege row that can be upgraded. Return compact JSON only: "
+                    "{\"researching\": {\"name\": str, \"hours_left\": number} or null, \"rows\": [{\"name\": str, "
+                    "\"level\": int (level it upgrades TO), \"cost\": int, \"resource\": \"elixir\"|\"dark_elixir\", "
+                    "\"hours\": number}]}. Convert times to hours. No other text.",
+                    image=small, mime=mime, vision=True)
+    out: dict = {"researching": None, "rows": []}
+    if not isinstance(resp, dict):
+        return out
+    cur = resp.get("researching")
+    if isinstance(cur, dict) and isinstance(cur.get("name"), str) and _hours(cur.get("hours_left")) is not None:
+        out["researching"] = {"name": cur["name"][:40], "hours_left": _hours(cur["hours_left"])}
+    for r in resp.get("rows") if isinstance(resp.get("rows"), list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str):
+            continue
+        lv, cost, hrs = r.get("level"), r.get("cost"), _hours(r.get("hours"))
+        out["rows"].append({
+            "name": r["name"][:40],
+            "level": int(lv) if isinstance(lv, (int, float)) and not isinstance(lv, bool) and 0 < lv <= 100 else None,
+            "cost": int(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 < cost <= 10**9 else None,
+            "resource": r.get("resource") if r.get("resource") in ("elixir", "dark_elixir") else "elixir",
+            "hours": hrs})
+    out["rows"] = out["rows"][:60]
+    return out

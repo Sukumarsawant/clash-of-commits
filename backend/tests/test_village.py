@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from app import village as vg
 from app.agents.base import Ctx
 from app.graph import run_village
-from app.schemas import Village, WarSchedule
+from app.schemas import Village, VillageBuilding, WarSchedule
 from conftest import FakeLLM, load_json
 
 NOW = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
@@ -446,4 +446,109 @@ def test_autopilot_reminders_are_sent_once(monkeypatch):
     again = c.post("/village/watch", json={"village_file": "village_01.json"}).json()
     assert again["new_alerts"] == 0                        # same situation: not announced twice
     assert c.get(f"/village/alerts?after={alerts['next']}").json()["alerts"] == []
-    assert c.post("/village/watch", json={}).status_code == 400
+    assert c.post("/village/watch", json={"village_file": "nope.json"}).status_code == 404   # a bad file is rejected
+
+
+# ---------- Village Finder: scout my own village ----------
+
+def test_builders_panel_and_lab_screen_reads_are_validated():
+    from app import vision
+    png = _png_bytes(1)
+    busy = vision.read_builders_panel(png, FakeLLM({"vision": [{"busy": [
+        {"task": "Cannon 22", "hours_left": 5.5}, {"task": "x", "hours_left": -3}, {"hours_left": 2}, "junk"]}]}))
+    assert busy == [{"task": "Cannon 22", "hours_left": 5.5}]
+    lab = vision.read_lab_screen(png, FakeLLM({"vision": [{
+        "researching": {"name": "Dragon", "hours_left": 30},
+        "rows": [{"name": "Hog Rider", "level": 12, "cost": 7_000_000, "resource": "elixir", "hours": 96},
+                 {"name": "Bad", "level": 9999, "cost": -1, "resource": "gems", "hours": "soon"}, {"nope": 1}]}]}))
+    assert lab["researching"] == {"name": "Dragon", "hours_left": 30.0}
+    assert lab["rows"][0]["cost"] == 7_000_000
+    assert lab["rows"][1] == {"name": "Bad", "level": None, "cost": None, "resource": "elixir", "hours": None}
+
+
+def _scouted_village():
+    base = Village(town_hall=16)
+    seen = [VillageBuilding(type="Cannon", level=20, x=10, y=10), VillageBuilding(type="AirDefense", level=13, x=20, y=20)]
+    build_rows = [{"name": "Cannon", "level": 21, "cost": 1_234_567, "resource": "gold", "hours": 12.0},
+                  {"name": "Air Defense", "level": 14, "cost": 2_222_222, "resource": "gold", "hours": 20.0}]
+    lab = {"researching": {"name": "Dragon", "hours_left": 30.0},
+           "rows": [{"name": "Hog Rider", "level": 12, "cost": 7_000_000, "resource": "elixir", "hours": 96.0}]}
+    return vg.build_snapshot(base, {"gold": 5_000_000, "elixir": 8_000_000, "dark_elixir": 100_000,
+                                    "builders_free": 1, "builders_total": 3}, seen, 16,
+                             [{"task": "Mortar 15", "hours_left": 3.0}, {"task": "X-Bow 10", "hours_left": 40.0}],
+                             build_rows, lab, NOW)
+
+
+def test_snapshot_holds_builders_lab_and_what_the_game_offers():
+    v, summary = _scouted_village()
+    st = vg.builder_status(v, NOW)
+    assert [b.busy for b in st] == [True, True, False] and summary["builders_free"] == 1
+    lb = vg.lab_status(v, NOW)
+    assert not lb.idle and lb.task == "Dragon"
+    assert summary["upgradable"] == 2 and summary["lab_options"] == 1
+    # the planner uses the cost and time the game showed, and says so
+    cands = {c["id"]: c for c in vg.candidates(v, NOW)}
+    cannon = next(c for c in cands.values() if c["building"] == "Cannon" and c["to"] == 21)
+    assert cannon["cost"] == 1_234_567 and cannon["hours"] == 12.0 and cannon["verified"]
+    hog = cands["Hog Rider#lab"]
+    assert hog["lab"] and hog["cost"] == 7_000_000 and hog["to"] == 12
+    assert any("Village scouted" in ln for ln in vg.scout_lines(v, summary, NOW))
+
+
+def test_village_finder_saves_and_reminds_every_two_days(monkeypatch):
+    import time as _t
+    from app import config, village_finder as vf
+    assert vf.latest() is None
+    assert [a["key"] for a in vf.scout_alert()] == ["scout-never"]
+    v, summary = _scouted_village()
+    sid = vf.save(v.model_dump(), summary)
+    snap = vf.latest()
+    assert snap["id"] == sid and Village.model_validate(snap["village"]).upgradable[0]["name"] == "Cannon"
+    assert vf.scout_alert() == []                                    # fresh: nothing to remind
+    old = _t.time() + 2.5 * 86400                                    # 2.5 days later
+    monkeypatch.setattr(vf.time, "time", lambda: old)
+    alert = vf.scout_alert()
+    assert alert[0]["key"] == f"scout-old:{sid}" and "days old" in alert[0]["text"]
+    assert vf.history()[0]["id"] == sid and "village" not in vf.history()[0]
+    assert config.SCOUT_REMINDER_DAYS == 2
+
+
+def test_self_scout_endpoint_saves_then_plans_from_the_saved_village(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import config, main
+    (tmp_path / "bases").mkdir()
+    for n in ("home.png", "builders.png", "build1.png", "lab1.png"):
+        (tmp_path / "bases" / n).write_bytes(_png_bytes(hash(n) % 40))
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    everything = {  # one reply that satisfies every reader (the fake model can't tell them apart)
+        "gold": 5_000_000, "elixir": 8_000_000, "dark_elixir": 100_000, "builders_free": 1, "builders_total": 3,
+        "town_hall_level": 16, "buildings": [["TownHall", 400, 400, 520, 600, 16, 0.9], ["Cannon", 100, 100, 160, 200, 21, 0.9]],
+        "busy": [{"task": "Mortar 15", "hours_left": 3.0}],
+        "researching": {"name": "Dragon", "hours_left": 30.0},
+        "rows": [{"name": "Cannon", "level": 22, "cost": 1_234_567, "resource": "gold", "hours": 12.0,
+                  "box": [100, 100, 150, 400]}]}
+    monkeypatch.setattr(main, "get_llm", lambda: FakeLLM({"vision": [everything]}))
+    c = TestClient(main.app)
+    assert c.get("/village/snapshot").json() == {"snapshot": None, "scout_due": True}
+    assert c.post("/village/plan", json={}).status_code == 400            # nothing scouted yet
+    r = c.post("/village/self-scout", json={"home_file": "home.png", "builders_file": "builders.png",
+                                            "build_files": ["build1.png"], "lab_files": ["lab1.png"]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["summary"]["town_hall"] == 16 and out["summary"]["upgradable"] == 1 and not out["summary"]["lab_idle"]
+    snap = c.get("/village/snapshot").json()
+    assert snap["snapshot"]["id"] == out["id"] and snap["scout_due"] is False
+    plan = c.post("/village/plan", json={}).json()["plan"]                # now plans from the saved village
+    assert plan["town_hall"] == 16 and plan["lab"]["idle"] is False
+    assert c.post("/village/self-scout", json={}).status_code == 400
+
+
+def test_autopilot_tells_you_to_scout_when_you_never_have(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    main._alerts.clear()
+    main._sent.clear()
+    c = TestClient(main.app)
+    assert c.post("/village/watch", json={}).json()["ok"]
+    alerts = c.get("/village/alerts").json()["alerts"]
+    assert any(a["kind"] == "scout" and "scouted your village" in a["text"] for a in alerts)

@@ -54,3 +54,5 @@ CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
 VILLAGE_AUTOPILOT_MINUTES = float(os.getenv("VILLAGE_AUTOPILOT_MINUTES", "30"))
 # village file (inputs/villages/<name>.json) the autopilot uses when the overlay doesn't name one
 VILLAGE_FILE = os.getenv("VILLAGE_FILE", "").strip()
+# the autopilot reminds you to scout your own village again after this many days
+SCOUT_REMINDER_DAYS = float(os.getenv("SCOUT_REMINDER_DAYS", "2"))

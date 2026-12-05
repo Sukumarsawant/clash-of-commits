@@ -379,6 +379,12 @@ public class OverlayService extends Service {
         r1.addView(menuButton("Upgrade Suggestions", true, v -> startDefense()));
         r1.addView(menuButton("Layout Overlay", false, v -> layoutOverlay()));
         defenseMenu.addView(r1);
+        LinearLayout r2 = new LinearLayout(this);
+        r2.addView(menuButton("Scout My Village", false, v -> startSelfScout()));
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        r2lp.setMargins(0, dp(4), 0, 0);
+        defenseMenu.addView(r2, r2lp);
         defenseMenu.setVisibility(View.GONE);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1297,12 +1303,20 @@ public class OverlayService extends Service {
     /** `pages` = screenshots already taken (the scroll-scan): no capture, the PC reads them all.
      *  `target` = circle this upgrade's row on a fresh screenshot. Both null = capture once, as before. */
     private void runJobWith(String path, String busyText, JSONArray pages, String target, JobDone onDone) {
+        runJobBody(path, busyText, pages, target, null, onDone);
+    }
+
+    /** `custom` = a ready request body (screens already captured, e.g. the own-village scout): merged into the
+     *  usual settings, no capture. */
+    private void runJobBody(String path, String busyText, JSONArray pages, String target, JSONObject custom,
+                            JobDone onDone) {
         if (busy || attacking) return;
         busy = true;
         saveFields();
+        boolean noCapture = pages != null || custom != null;
         status.setTextColor(Color.rgb(228, 228, 231));
-        status.setText(pages != null ? busyText : "Hiding overlay and capturing your screen…");
-        if (pages == null) {
+        status.setText(noCapture ? busyText : "Hiding overlay and capturing your screen…");
+        if (!noCapture) {
             if (markers != null) markers.setVisibility(View.INVISIBLE);
             hideForCapture();
         }
@@ -1310,7 +1324,10 @@ public class OverlayService extends Service {
         ui.postDelayed(() -> new Thread(() -> {
             try {
                 JSONObject body = Api.villageBody(this).put("background", true);
-                if (pages != null) {
+                if (custom != null) {
+                    java.util.Iterator<String> it = custom.keys();
+                    while (it.hasNext()) { String k = it.next(); body.put(k, custom.get(k)); }
+                } else if (pages != null) {
                     body.put("image_files", pages);
                 } else {
                     JSONObject cap;
@@ -1360,7 +1377,7 @@ public class OverlayService extends Service {
                     line("ERROR: " + e.getMessage());
                 });
             }
-        }).start(), pages != null ? 0 : 450);
+        }).start(), noCapture ? 0 : 450);
     }
 
     interface JobDone { void done(JSONObject r) throws Exception; }
@@ -1424,7 +1441,11 @@ public class OverlayService extends Service {
     private volatile boolean scanning = false, scanStop = false;
     private String lastBestName = null;      // the recommended upgrade, when it still has to be found on screen
 
-    private void startScan() {
+    interface ScanDone { void done(JSONArray names, String error); }
+
+    private void startScan() { startScan(this::finishScan); }
+
+    private void startScan(ScanDone cb) {
         if (busy || attacking || scanning) return;
         scanning = true;
         scanStop = false;
@@ -1471,15 +1492,20 @@ public class OverlayService extends Service {
             }
             JSONArray fin = names;
             String err = error;
-            ui.post(() -> finishScan(fin, err));
+            ui.post(() -> cb.done(fin, err));
         }).start();
     }
 
-    private void finishScan(JSONArray names, String error) {
+    /** Back from the scan: marks, guides and the panel return (the pill tap or the idle timeout ended it). */
+    private void endScanUi() {
         scanning = false;
         if (guides != null && guidesOn()) guides.setVisibility(View.VISIBLE);
         if (markers != null) markers.setVisibility(View.VISIBLE);
         setPanelOpen(true, true);
+    }
+
+    private void finishScan(JSONArray names, String error) {
+        endScanUi();
         if (error != null || names == null || names.length() == 0) {
             status.setTextColor(Color.rgb(239, 68, 68));
             status.setText("Scan failed: " + (error != null ? error : "no screen captured") + ". Open the Build list and press NEXT.");
@@ -1530,6 +1556,128 @@ public class OverlayService extends Service {
         });
     }
 
+    // SCOUT MY VILLAGE (Village Finder): a guided, read-only tour of your own village. The PC reads every screen
+    // with AI vision (expensive), builds one snapshot (storages, builders and their timers, Laboratory, every
+    // upgrade the game offers) and saves it in the backend database. Do it any time; a reminder comes every 2 days.
+    private int selfStep = 0;
+    private String selfHome, selfBuilders;
+    private JSONArray selfBuild = new JSONArray(), selfLab = new JSONArray();
+
+    private void startSelfScout() {
+        endGuide(null);
+        guideMode = "self";
+        selfStep = 0;
+        selfHome = null;
+        selfBuilders = null;
+        selfBuild = new JSONArray();
+        selfLab = new JSONArray();
+        showSelfStep();
+    }
+
+    private void showSelfStep() {
+        String[] title = {"Step 1 of 4: home village", "Step 2 of 4: builders", "Step 3 of 4: Build list",
+                "Step 4 of 4: Laboratory"};
+        String[] how = {
+                "Open your HOME village, zoom fully out, keep the resource bar and the builder counter visible, then press NEXT.",
+                "Tap the builder counter at the top so the list of builders with their timers opens, then press NEXT. (SKIP if you can't.)",
+                "Tap Build (bottom right) to open the list of upgrades, press NEXT, then scroll the list slowly to the end yourself; the overlay takes read-only screenshots. Tap the wizard when done. (SKIP to leave it out.)",
+                "Tap your Laboratory and open Research, press NEXT, then scroll the list to the end yourself. Tap the wizard when done. (SKIP to leave it out.)"};
+        clearContent();
+        List<String> l = new ArrayList<>();
+        l.add(how[selfStep]);
+        addInfoCard(title[selfStep], l);
+        showGuide(new JSONArray());
+        guideRow.setVisibility(View.VISIBLE);
+        nextBtn.setVisibility(View.VISIBLE);
+        nextBtn.setText("NEXT");
+        backBtn.setText("SKIP");
+        backBtn.setVisibility(selfStep == 0 ? View.GONE : View.VISIBLE);
+        status.setTextColor(Color.rgb(245, 185, 66));
+        status.setText(title[selfStep] + ". Scouting your village reads several screens with AI: it is slow, so do it now and then.");
+        tts.speak(title[selfStep], TextToSpeech.QUEUE_FLUSH, null, "self" + selfStep);
+    }
+
+    private void selfNext() {
+        if (busy || scanning) return;
+        if (selfStep == 0 || selfStep == 1) {
+            captureOnly(name -> {
+                if (selfStep == 0) selfHome = name; else selfBuilders = name;
+                selfStep++;
+                showSelfStep();
+            });
+        } else {
+            startScan((names, err) -> {
+                endScanUi();
+                if (err == null && names != null) {
+                    if (selfStep == 2) selfBuild = names; else selfLab = names;
+                }
+                selfAdvance();
+            });
+        }
+    }
+
+    private void selfSkip() {
+        if (busy || scanning) return;
+        selfAdvance();
+    }
+
+    private void selfAdvance() {
+        selfStep++;
+        if (selfStep <= 3) { showSelfStep(); return; }
+        submitSelfScout();
+    }
+
+    private void submitSelfScout() {
+        if (selfHome == null && selfBuilders == null && selfBuild.length() == 0 && selfLab.length() == 0) {
+            endGuide("Nothing was captured: start again and press NEXT on each step.");
+            return;
+        }
+        try {
+            JSONObject body = new JSONObject();
+            if (selfHome != null) body.put("home_file", selfHome);
+            if (selfBuilders != null) body.put("builders_file", selfBuilders);
+            body.put("build_files", selfBuild).put("lab_files", selfLab);
+            guideRow.setVisibility(View.GONE);
+            runJobBody("/village/self-scout", "Reading your village (several screens, this takes a minute)…", null, null,
+                    body, r -> {
+                        guideMode = "";
+                        showLines(r);
+                        status.setTextColor(Color.rgb(228, 228, 231));
+                        status.setText("Village scouted and saved. I'll remind you to scout again in 2 days.");
+                        tts.speak("Village scouted and saved.", TextToSpeech.QUEUE_FLUSH, null, "selfdone");
+                    });
+        } catch (Exception e) {
+            status.setText("Could not start the scout: " + e.getMessage());
+        }
+    }
+
+    /** One read-only screenshot (overlay hidden for it): hands back the saved file name. */
+    private void captureOnly(java.util.function.Consumer<String> then) {
+        if (busy) return;
+        busy = true;
+        status.setText("Hiding overlay and capturing…");
+        hideForCapture();
+        String base = Api.base(this);
+        ui.postDelayed(() -> new Thread(() -> {
+            try {
+                JSONObject cap;
+                try {
+                    cap = Api.post(base + "/capture", null, 30000);
+                } finally {
+                    ui.post(this::applyAlpha);
+                }
+                String name = cap.getString("name");
+                ui.post(() -> { busy = false; then.accept(name); });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    busy = false;
+                    status.setTextColor(Color.rgb(239, 68, 68));
+                    status.setText("Capture failed: " + e.getMessage());
+                });
+            }
+        }).start(), 450);
+    }
+
     // LAYOUT OVERLAY: open an existing layout or a new empty one, zoom out. A full ghost base (low opacity,
     // every building named, walls grey) is drawn on the grid: drag your real buildings under their ghosts.
     private void layoutOverlay() {
@@ -1556,11 +1704,15 @@ public class OverlayService extends Service {
     }
 
     private void guideNext() {
+        if ("self".equals(guideMode)) { selfNext(); return; }
         if ("upgrade".equals(guideMode)) { if (lastBestName != null) locateBest(); else startScan(); }
         else if ("layout".equals(guideMode)) layoutOverlay();
     }
 
-    private void guideBack() { if ("upgrade".equals(guideMode)) startScan(); }
+    private void guideBack() {
+        if ("self".equals(guideMode)) selfSkip();
+        else if ("upgrade".equals(guideMode)) startScan();
+    }
 
     private JSONObject mark(double u, double v, String label, String color) {
         try {
