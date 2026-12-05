@@ -123,7 +123,6 @@ def test_plans_are_tuned_to_the_base_and_cancel_stops_run():
 
 def test_strategist_army_is_validated():
     inp = inputs()
-    owned = list(inp["armory"].troops)[:2]
     llm = FakeLLM({"strategist": [{"plans": [{"tactic_id": "qc_hybrid", "army": {"Unicorn": 50, "Hog Rider": 5}}]}]})
     final, _ = run(inp, llm)
     hybrid = next((s for s in final["scenarios"] if s.id == "qc_hybrid"), None)

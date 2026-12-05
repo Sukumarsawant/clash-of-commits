@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import json
 
-from app import composer, gamedata, tactics
-from app.schemas import SIDES, Phase, SpellDrop
+from app import composer, tactics
+from app.schemas import Phase, SpellDrop
 
 SHORTLIST = 4
 
@@ -110,7 +110,7 @@ def _apply_composition(sc, plan: dict, state) -> bool:
         return False
     t = tactics.find(sc.id, state.get("pool"))
     changed = False
-    troops, tt = plan.get("army"), gamedata.troops()
+    troops = plan.get("army")
     if isinstance(troops, dict) and troops:
         new = {n: int(c) for n, c in troops.items()
                if n in arm.troops and isinstance(c, (int, float)) and not isinstance(c, bool) and int(c) > 0}

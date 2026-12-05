@@ -10,7 +10,6 @@ MAX_ROUNDS = 3
 
 def check(state: dict) -> list[Issue]:
     v, war, steps = state["village"], state["war"], state["sequence"]
-    rules = vg.parse_rules(v.rules + state.get("rules", []))
     caps = {r.resource: r.cap for r in state["resources"]}
     issues: list[Issue] = []
     for s in steps:

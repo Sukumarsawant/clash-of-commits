@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import re
 import time
@@ -862,7 +863,7 @@ def _ahash(png: bytes) -> list[int]:
     from PIL import Image
     import io
     im = Image.open(io.BytesIO(png)).convert("L").resize((16, 9))
-    px = list(im.getdata())
+    px = list(im.tobytes())   # mode "L": one byte per pixel
     mean = sum(px) / len(px)
     return [1 if p > mean else 0 for p in px]
 
@@ -938,10 +939,15 @@ async def _autopilot_loop() -> None:
             await _watch_tick()
 
 
-@app.on_event("startup")
-async def _start_autopilot() -> None:
-    if config.VILLAGE_AUTOPILOT_MINUTES > 0:
-        asyncio.get_running_loop().create_task(_autopilot_loop())
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    task = asyncio.get_running_loop().create_task(_autopilot_loop()) if config.VILLAGE_AUTOPILOT_MINUTES > 0 else None
+    yield
+    if task is not None:
+        task.cancel()
+
+
+app.router.lifespan_context = _lifespan
 
 
 @app.post("/village/watch")

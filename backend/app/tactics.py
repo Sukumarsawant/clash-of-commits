@@ -105,7 +105,6 @@ def tune(t: dict, a: Analysis, armory: Armory, army: dict, spells: dict) -> tupl
     if armory.fixed_army is not None:
         return army, spells, notes
     spells = dict(spells)
-    sp = gamedata.spells()
     cap = armory.capacity_spells
 
     def swap(src: str, dst: str) -> bool:
