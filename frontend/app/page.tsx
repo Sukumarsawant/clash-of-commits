@@ -1,153 +1,225 @@
-const features = [
-  {
-    title: "Spot key defenses",
-    description:
-      "Keep notes on defenses and possible entry routes together while you scout a base.",
-  },
-  {
-    title: "Review an attack outline",
-    description:
-      "Use a short target checklist to organize your thinking before you deploy.",
-  },
-  {
-    title: "Stay in control",
-    description:
-      "Vizzard offers suggestions. You choose the troops, placements, and timing.",
-  },
+import Reveal from "@/components/Reveal";
+
+const GITHUB = "https://github.com/Sukumarsawant/clash-of-commits";
+
+const jobs = [
+  ["Scout", "Read every defense and its level from a screenshot, checked against what that Town Hall can have."],
+  ["Attack", "Armies built for the base, with 1, 2 and 3 star chances, entry side and spell timing."],
+  ["Upgrade", "Scout your own village once. Vizzard says what to start now, around your war schedule."],
+  ["Layout", "A ghost base on your grid shows where every building goes, with full air and ground coverage."],
+  ["Overlay", "Circles on your screen show where to drop each troop, and each step is spoken aloud."],
+  ["Agents", "The War Discussion Room shows the whole team talking: proposals, critiques, rejections, every past run."],
 ];
 
 const steps = [
-  {
-    number: "01",
-    title: "Inspect the base",
-    description:
-      "Look for defenses and entry routes that matter to your chosen army.",
-  },
-  {
-    number: "02",
-    title: "Review the outline",
-    description:
-      "Check the suggested targets and checklist. Treat them as guidance, not ground truth.",
-  },
-  {
-    number: "03",
-    title: "Make the attack",
-    description:
-      "Choose your own troops, placements, and timing. Vizzard does not play for you.",
-  },
+  ["1", "Scout", "Open a base or your own village and press Scout. Everything is read from screenshots."],
+  ["2", "Review", "The agents propose, critique and revise. You see the plan and the reasons behind it."],
+  ["3", "Decide", "Follow the circles or ignore them. Vizzard never taps, deploys or plays for you."],
 ];
+
+function PhoneOverlay() {
+  return (
+    <div className="phone" aria-hidden="true">
+      <div className="phone__screen phone__screen--village">
+        <div className="ov">
+          <div className="ov__bar">
+            <b>Vizzard</b>
+            <span>◎ ⌖ ◐ ✕</span>
+          </div>
+          <p className="ov__h">Upgrade Suggestions</p>
+          <p className="ov__t">
+            <b>START NOW</b>
+            <br />
+            Builder 1: Air Defense 13→14
+            <br />
+            Builder 2: Inferno Tower 7→8
+            <br />
+            Lab: research Hog Rider
+          </p>
+          <p className="ov__t">
+            <b>WAR</b>
+            <br />
+            Attacks start in 2.0d. Defense upgrades must finish before.
+          </p>
+          <div className="ov__btn">NEXT</div>
+        </div>
+        <span className="ring ring--a" />
+        <span className="ring ring--b" />
+      </div>
+    </div>
+  );
+}
+
+function PhoneDash() {
+  const rows: [string, string, string][] = [
+    ["Tactician", "PROPOSAL", "Electro Dragons + Dragons, enter top-left."],
+    ["Critic", "REJECTED", "No Freeze for the Infernos on the path."],
+    ["Tactician", "ROUND 2", "Added 3 Freeze, moved the funnel."],
+    ["Reviewer", "VERDICT", "Go with the revised plan: 3★ 41%."],
+  ];
+  return (
+    <div className="phone phone--right" aria-hidden="true">
+      <div className="phone__screen phone__screen--dash">
+        <p className="dash__t">War Discussion Room</p>
+        {rows.map(([who, kind, text]) => (
+          <div className={`dash__row${kind === "REJECTED" ? " is-bad" : ""}`} key={text}>
+            <span>
+              <b>{who}</b> {kind}
+            </span>
+            <em>{text}</em>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function Home() {
   return (
-    <main className="landing-page">
-      <div className="hero-bg" id="top">
-        <header className="site-header">
-          <a className="brand" href="#top" aria-label="Vizzard home">
-            Vizzard
+    <main className="site">
+      <header className="nav">
+        <div className="nav__in">
+          <a className="nav__brand" href="#top" aria-label="Vizzard home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/wizard1.png" alt="" width={34} height={34} />
+            <span>VIZZARD</span>
           </a>
-          <nav className="main-nav" aria-label="Main navigation">
-            <a href="#features">Features</a>
-            <a href="#how-it-works">How it works</a>
-            <a href="#built-for-players">Built for players</a>
+          <nav className="nav__links" aria-label="Main navigation">
+            <a href="#what">What it does</a>
+            <a href="#how">How it works</a>
+            <a href="#github">GitHub</a>
           </nav>
-          <a className="header-cta" href="/war-room">
-            Open War Room
+          <a className="nav__dl" href="/vizzard.apk" download>
+            Download APK
           </a>
-        </header>
-
-        <section className="hero section-shell">
-          <div className="hero-copy">
-            <h1>
-              Scout smarter.
-              <br />
-              <span>Strike with a plan.</span>
-            </h1>
-          </div>
-        </section>
-        <div className="hero-bottom" aria-hidden="true" />
-      </div>
-
-      <section className="feature-section section-shell" id="features">
-        <div className="section-heading">
-          <h2>Plan before you deploy.</h2>
-          <p>
-            Bring scouting notes, target priorities, and your attack checklist
-            together before committing troops.
-          </p>
         </div>
-        <div className="feature-grid">
-          {features.map((feature) => (
-            <article className="feature-card" key={feature.title}>
-              <h3>{feature.title}</h3>
-              <p>{feature.description}</p>
-            </article>
-          ))}
+      </header>
+
+      <section className="banner" id="top">
+        <div className="banner__art" aria-hidden="true" />
+        <div className="banner__crowd" aria-hidden="true" />
+        <div className="banner__copy">
+          <h1 className="logo">
+            Vizzard
+          </h1>
+          <p className="banner__tag">Scout smarter. Strike with a plan.</p>
         </div>
       </section>
 
-      <section className="process-section" id="how-it-works">
-        <div className="section-shell process-inner">
-          <div className="process-intro">
-            <h2>Scout. Review. Decide.</h2>
+      <section className="band band--light">
+        <div className="band__in band__in--split">
+          <PhoneOverlay />
+          <div className="band__text">
+            <h2>Plan before you deploy!</h2>
             <p>
-              Vizzard is an early prototype. Its analysis can be incomplete;
-              check suggestions against the base and your army.
+              Vizzard is an Android overlay and a team of AI agents for Clash of Clans. They read the base, plan the
+              attack and tell you what to upgrade, while you stay in command of every tap. It only draws and speaks.
+              It never plays for you.
             </p>
-            <a className="button button--light" href="/war-room">
-              View the War Room
-            </a>
+            <div className="actions">
+              <a className="btn btn--black" href="/vizzard.apk" download>
+                Download APK
+              </a>
+              <a className="btn btn--line" href={GITHUB} target="_blank" rel="noreferrer">
+                View on GitHub
+              </a>
+            </div>
           </div>
-          <div className="steps-list">
-            {steps.map((step) => (
-              <article className="step-card" key={step.number}>
-                <span className="step-number">{step.number}</span>
-                <div>
-                  <h3>{step.title}</h3>
-                  <p>{step.description}</p>
+        </div>
+      </section>
+
+      <section className="band band--art" id="what">
+        <div className="band__in band__in--split band__in--flip">
+          <div className="band__text band__text--light">
+            <h2>One overlay. Six jobs.</h2>
+            <dl className="jobs">
+              {jobs.map(([t, d]) => (
+                <div key={t}>
+                  <dt>{t}</dt>
+                  <dd>{d}</dd>
                 </div>
-              </article>
+              ))}
+            </dl>
+          </div>
+          <PhoneDash />
+        </div>
+      </section>
+
+      <section className="band band--light band--plain" id="how">
+        <div className="band__in">
+          <Reveal>
+            <h2 className="center">How it works</h2>
+          </Reveal>
+          <ol className="steps">
+            {steps.map(([n, t, d], i) => (
+              <Reveal key={n} delay={i * 80}>
+                <li>
+                  <span className="steps__n">{n}</span>
+                  <h3>{t}</h3>
+                  <p>{d}</p>
+                </li>
+              </Reveal>
             ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="player-section section-shell" id="built-for-players">
-        <div className="player-panel">
-          <div className="player-panel__copy">
-            <h2>You stay in command.</h2>
-            <p>
-              Vizzard provides notes and suggestions only. It does not tap,
-              deploy troops, or control the game.
-            </p>
-            <ul className="principle-list">
-              <li>You choose your army and attack route.</li>
-              <li>You control every deployment and action.</li>
-              <li>You decide whether a recommendation is useful.</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section className="closing-section section-shell">
-        <div className="closing-banner">
-          <div>
-            <h2>See the live War Room.</h2>
-            <p>Review agent activity and start a battle plan.</p>
-          </div>
-          <a className="button button--primary" href="/war-room">
-            Open War Room
-          </a>
-        </div>
-      </section>
-
-      <footer className="site-footer">
-        <div className="site-footer__inner">
-          <a className="brand brand--footer" href="#top">Vizzard</a>
-          <p>
-            A Clash of Clans scouting companion. Recommendations are advisory;
-            you make every in-game move.
+          </ol>
+          <p className="fine">
+            Vizzard is an early project. Its analysis can be wrong, so check suggestions against the base and your
+            army.
           </p>
-          <a href="#top">Back to top ↑</a>
+        </div>
+      </section>
+
+      <section className="band band--amber">
+        <div className="band__in band__in--cta">
+          <h2>Ready to scout?</h2>
+          <a className="btn btn--black" href="/vizzard.apk" download>
+            Download APK
+          </a>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="cta__wiz" src="/wizard2.png" alt="" width={190} height={190} />
+        </div>
+      </section>
+
+      <section className="band band--light band--plain" id="github">
+        <div className="band__in">
+          <h2 className="center">Open source</h2>
+          <div className="repo">
+            <h3>
+              <a href={GITHUB} target="_blank" rel="noreferrer">
+                Sukumarsawant/clash-of-commits
+              </a>
+            </h3>
+            <p>
+              The whole project: the FastAPI backend with the LangGraph agent team, the Android overlay and app, and
+              this website.
+            </p>
+            <p>Python · TypeScript · Java</p>
+            <p>
+              <a href={GITHUB} target="_blank" rel="noreferrer">
+                View on GitHub →
+              </a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <footer className="foot">
+        <div className="foot__in">
+          <nav aria-label="Footer">
+            <a href="/vizzard.apk" download>
+              Download APK
+            </a>
+            <a href="/war-room">War Room</a>
+            <a href={GITHUB} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </nav>
+          <p>
+            Vizzard is a fan-made scouting companion and is not affiliated with Supercell. Clash of Clans is a
+            trademark of Supercell. Recommendations are advisory; you make every in-game move.
+          </p>
+          <a className="foot__top" href="#top">
+            Back to top ↑
+          </a>
         </div>
       </footer>
     </main>

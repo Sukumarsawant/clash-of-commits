@@ -113,6 +113,10 @@ def main() -> int:
         "--out", str(out), str(BUILD / "aligned.apk"))
     run(tool("apksigner"), "verify", str(out))
     print(f"\nAPK: {out} ({out.stat().st_size // 1024} KB)")
+    site = HERE.parent / "frontend" / "public"          # the website's Download button serves this file
+    if site.exists():
+        shutil.copyfile(out, site / "vizzard.apk")
+        print(f"copied to {site / 'vizzard.apk'}")
 
     if args.install:
         if not LDCONSOLE.exists():

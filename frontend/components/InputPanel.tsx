@@ -94,17 +94,21 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
           ))}
         </div>
         {atkMode === "file" && (
-          <label htmlFor="attacker-profile" className="sr-only">Saved attacker profile</label>
-          <select id="attacker-profile" className={sel} value={atkFile} onChange={(e) => setAtkFile(e.target.value)}>
-            {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
-          </select>
+          <>
+            <label htmlFor="attacker-profile" className="sr-only">Saved attacker profile</label>
+            <select id="attacker-profile" className={sel} value={atkFile} onChange={(e) => setAtkFile(e.target.value)}>
+              {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </>
         )}
         {atkMode === "tag" && <input aria-label="Your player tag" className={sel} placeholder="#YOURTAG" value={atkTag} onChange={(e) => setAtkTag(e.target.value)} />}
         {atkMode === "army" && (
-          <label htmlFor="custom-army" className="sr-only">Custom army</label>
-          <select id="custom-army" className={sel} value={armyFile} onChange={(e) => setArmyFile(e.target.value)}>
-            {inputs.armies.map((p) => <option key={p}>{p}</option>)}
-          </select>
+          <>
+            <label htmlFor="custom-army" className="sr-only">Custom army</label>
+            <select id="custom-army" className={sel} value={armyFile} onChange={(e) => setArmyFile(e.target.value)}>
+              {inputs.armies.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </>
         )}
       </div>
 
@@ -119,10 +123,12 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
           ))}
         </div>
         {defMode === "file" && (
-          <label htmlFor="defender-profile" className="sr-only">Saved enemy profile</label>
-          <select id="defender-profile" className={sel} value={defFile} onChange={(e) => setDefFile(e.target.value)}>
-            {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
-          </select>
+          <>
+            <label htmlFor="defender-profile" className="sr-only">Saved enemy profile</label>
+            <select id="defender-profile" className={sel} value={defFile} onChange={(e) => setDefFile(e.target.value)}>
+              {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </>
         )}
         {defMode === "tag" && <input aria-label="Enemy player tag" className={sel} placeholder="#ENEMYTAG" value={defTag} onChange={(e) => setDefTag(e.target.value)} />}
       </div>
