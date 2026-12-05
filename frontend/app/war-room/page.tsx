@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -25,18 +25,20 @@ export default function WarRoom() {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const connect = () => {
       ws = new WebSocket(WS);
       ws.onopen = () => setConnected(true);
       ws.onclose = () => {
         setConnected(false);
-        if (!closed) setTimeout(connect, 1000);
+        if (!closed) retryTimer = setTimeout(connect, 1000);
       };
       ws.onmessage = (m) => setEvents((prev) => [...prev, JSON.parse(m.data)]);
     };
     connect();
     return () => {
       closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
       ws?.close();
     };
   }, []);
@@ -62,55 +64,85 @@ export default function WarRoom() {
   };
 
   return (
-    <main className="war-room">
-      <header className="war-room__header">
-        <div>
-          <Link className="war-room__back" href="/">← Back to CoC AI</Link>
-          <h1>CoC AI War Room</h1>
-          <p>Live tactical analysis and agent activity.</p>
-        </div>
-        <span role="status" className={connected ? "war-room__status is-connected" : "war-room__status"}>
-          <span />{connected ? "Live connection" : "Disconnected"}
-        </span>
-      </header>
-      <section className="war-room__controls" aria-label="Battle controls">
-        <div>
-          <span className="eyebrow eyebrow--dark">BATTLE SESSION</span>
-          <h2>Agent activity</h2>
-        </div>
-        <button
-          onClick={run}
-          disabled={!connected || running}
-          className="button button--primary war-room__button"
-        >
-          {running ? "Running…" : "Run battle plan"}
-          {!running && <span aria-hidden="true">→</span>}
-        </button>
-      </section>
-      {error && <p className="war-room__error" role="alert">{error}</p>}
-      {events.length === 0 ? (
-        <div className="war-room__empty">
-          <span className="war-room__empty-mark">◎</span>
-          <h2>Ready when you are.</h2>
-          <p>Start a battle plan to see live analysis appear here.</p>
-        </div>
-      ) : (
-        <ul className="war-room__events" aria-live="polite" aria-label="Agent activity">
-          {events.map((event, index) => (
-            <li
-              key={`${event.ts}-${index}`}
-              className={event.rejected ? "war-room__event is-rejected" : "war-room__event"}
+    <div className="landing-page war-room-shell">
+      <main className="war-room">
+        <header className="war-room__header">
+          <div>
+            <Link className="war-room__back" href="/">
+              ← Back to Vizzard
+            </Link>
+            <h1>CoC AI War Room</h1>
+            <p>Live multi-agent scouting, Critic debate, and tactical briefing stream.</p>
+          </div>
+          <div className="war-room__header-actions">
+            <a
+              className="header-cta header-cta--apk"
+              href="/vizzard.apk"
+              download="vizzard.apk"
             >
-              <div className="war-room__event-meta">
-                <span>{event.agent}</span>
-                <span>{event.type}</span>
-                {event.round > 0 && <span>Round {event.round}</span>}
-              </div>
-              <p>{event.content}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
+              Download APK
+            </a>
+            <span
+              role="status"
+              aria-live="polite"
+              className={connected ? "war-room__status is-connected" : "war-room__status"}
+            >
+              <span aria-hidden="true" />
+              {connected ? "Live connection" : "Backend offline"}
+            </span>
+          </div>
+        </header>
+
+        <section className="war-room__controls" aria-label="Battle controls">
+          <div>
+            <h2>Agent Activity Feed</h2>
+          </div>
+          <button
+            type="button"
+            onClick={run}
+            disabled={!connected || running}
+            className="button button--primary war-room__button"
+          >
+            {running ? "Scouting…" : "Run battle plan"}
+            {!running && <span aria-hidden="true">→</span>}
+          </button>
+        </section>
+
+        {error && (
+          <p className="war-room__error" role="alert">
+            {error}
+          </p>
+        )}
+
+        {events.length === 0 ? (
+          <div className="war-room__empty">
+            <span className="war-room__empty-mark" aria-hidden="true">
+              ◎
+            </span>
+            <h2>Ready to scout.</h2>
+            <p>
+              Start the FastAPI backend on port 8000 and click Run battle plan to stream Scout,
+              Tactician, Critic, and Reviewer updates.
+            </p>
+          </div>
+        ) : (
+          <ul className="war-room__events" aria-live="polite">
+            {events.map((event, index) => (
+              <li
+                key={`${event.ts}-${index}`}
+                className={event.rejected ? "war-room__event is-rejected" : "war-room__event"}
+              >
+                <div className="war-room__event-meta">
+                  <span className="war-room__agent">{event.agent}</span>
+                  <span>{event.type}</span>
+                  {event.round > 0 && <span>Round {event.round}</span>}
+                </div>
+                <p>{event.content}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </main>
+    </div>
   );
 }
