@@ -16,3 +16,6 @@ data/overlay_settings.json
 inputs/bases/check_*.png
 android/build/
 android/debug.keystore
+.coverage
+htmlcov/
+.ruff_cache/
