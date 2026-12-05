@@ -17,9 +17,14 @@ FUNNEL = {"Baby Dragon", "Wizard", "Valkyrie", "Minion", "Barbarian", "Archer", 
 SUPPORT = {"Healer", "Druid", "Apprentice Warden"}
 
 
-def _out(p: Point, core: Point, d: float = 3.0) -> Point:
-    """Push a point d tiles away from the core (troops must be dropped outside the base edge)."""
-    vx, vy = p.x - core.x, p.y - core.y
+# straight out of each side of the 44x44 grid (x grows toward the bottom-right side, y toward the bottom-left)
+SIDE_OUT = {"top-left": (-1.0, 0.0), "bottom-right": (1.0, 0.0), "top-right": (0.0, -1.0), "bottom-left": (0.0, 1.0)}
+
+
+def _out(p: Point, core: Point, d: float = 3.0, side: str | None = None) -> Point:
+    """Push a point d tiles out of the base (troops must be dropped outside the base edge): straight out of the
+    attacked side when known. 'Away from the core' slides points into a grid corner when the core is off-centre."""
+    vx, vy = SIDE_OUT.get(side or "", (p.x - core.x, p.y - core.y))
     n = math.hypot(vx, vy) or 1.0
     return Point(x=round(min(max(p.x + vx / n * d, 0.5), GRID - 0.5), 1),
                  y=round(min(max(p.y + vy / n * d, 0.5), GRID - 0.5), 1))
@@ -30,10 +35,93 @@ def _split(n: int, k: int) -> list[int]:
     return [n // k + (1 if i < n % k else 0) for i in range(k)]
 
 
+SECONDS_PER_TILE = 0.8   # rough pace of a pack through a base (walking + fighting on the way)
+# when to cast, relative to the moment the pack reaches the spot: Rage/Haste just ahead of it, Freeze/Heal as it
+# arrives, Poison once the Clan Castle troops are out
+SPELL_LEAD = {"Rage Spell": -2, "Haste Spell": -2, "Freeze Spell": 0, "Healing Spell": 0, "Invisibility Spell": 0,
+              "Poison Spell": 4, "Overgrowth Spell": -3, "Recall Spell": 2}
+
+
+def spell_time(spell: str, planned: int, entry: Point | list[Point], target: Point, pack_t: int,
+               keep_planned: bool = False) -> int:
+    """A spell cast before the troops get there is wasted, and one cast long after is too late: time it to the
+    pack's arrival at the target (from the closest drop lane). Spells meant to go first (Earthquake, Lightning,
+    Jump...) keep their planned time; keep_planned = never earlier than planned (Queen charge: she sets the pace)."""
+    if spell not in SPELL_LEAD:
+        return planned
+    starts = entry if isinstance(entry, list) else [entry]
+    dist = min(math.hypot(target.x - s.x, target.y - s.y) for s in starts)
+    t = round(pack_t + 3 + dist * SECONDS_PER_TILE + SPELL_LEAD[spell])
+    return max(planned, t) if keep_planned else max(t, 0)
+
+
+def fit_to_brought(steps: list[DeployStep], brought: dict) -> tuple[list[DeployStep], list[str]]:
+    """Match the script to the troop bar: drop heroes left at home, use the siege machine actually brought,
+    add any brought hero the plan did not use."""
+    notes: list[str] = []
+    heroes = list(brought.get("heroes") or [])
+    out = list(steps)
+    if heroes:
+        gone = sorted({s.unit for s in out if s.kind == "hero" and s.unit not in heroes})
+        out = [s for s in out if not (s.kind == "hero" and s.unit not in heroes)]
+        planned = {s.unit for s in out if s.kind == "hero"}
+        anchor = next((s for s in out if s.kind == "hero"), None) or next((s for s in out if s.kind != "spell"), None)
+        last = max((s.t for s in out if s.kind == "hero"), default=anchor.t if anchor else 0)
+        extra = [h for h in heroes if h not in planned]
+        for i, h in enumerate(extra):
+            if anchor:
+                out.append(anchor.model_copy(update={"unit": h, "kind": "hero", "count": 1, "t": last + 5 * (i + 1),
+                                                     "note": anchor.note.split(". ")[0] + ". support the push / clean up"}))
+        if gone:
+            notes.append("Not on your troop bar, skipped: " + ", ".join(gone) + ".")
+        if extra:
+            notes.append("Also brought: " + ", ".join(extra) + " (added as support).")
+    siege = brought.get("siege")
+    if siege:
+        for i, s in enumerate(out):
+            if s.kind == "siege" and s.unit != siege:
+                notes.append(f"Using your {siege} instead of the planned {s.unit}.")
+                out[i] = s.model_copy(update={"unit": siege})
+    out.sort(key=lambda s: (s.t, s.kind != "troop"))
+    return out, notes
+
+
+FREEZE_FIRST = ("InfernoTower", "Scattershot", "EagleArtillery", "Monolith", "XBow")
+
+
+def _spare_targets(spell: str, a: Analysis, sc: Scenario, entry: Point, taken: list[Point]) -> list[tuple[Point, str]]:
+    """Targets for spells the plan brought but did not aim: Freezes on the next dangerous defenses on the way in
+    (closest to the entry first), Poison on the Clan Castle, Heal/Rage/Haste on the pack's path to the core."""
+    from app.analysis import spoken
+
+    def free(p: Point) -> bool:
+        return all(math.hypot(p.x - q.x, p.y - q.y) > 3 for q in taken)
+    out: list[tuple[Point, str]] = []
+    if spell == "Freeze Spell":
+        kinds = FREEZE_FIRST + (("AirDefense",) if sc.path == "air" else ())
+        threats = sorted((t for t in a.key_threats if t.type in kinds),
+                         key=lambda t: math.hypot(t.x - entry.x, t.y - entry.y))
+        for t in threats:
+            p = Point(x=t.x, y=t.y)
+            if free(p):
+                out.append((p, f"the {spoken({'type': t.type, 'level': t.level})}"))
+                taken = taken + [p]
+    elif spell == "Poison Spell" and a.cc and free(a.cc):
+        out.append((a.cc, "the Clan Castle (its troops come out there)"))
+    elif spell in ("Healing Spell", "Rage Spell", "Haste Spell"):
+        for f in (0.45, 0.75):  # along the walk from the entry to the core
+            p = Point(x=round(entry.x + (a.core.x - entry.x) * f, 1), y=round(entry.y + (a.core.y - entry.y) * f, 1))
+            if free(p):
+                out.append((p, landmark(a, p) + " (on the pack's path)"))
+    return out
+
+
 def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
     core = a.core
     entry = sc.entry_point
-    fl, fr = (_out(sc.funnel[0], core), _out(sc.funnel[1], core)) if len(sc.funnel) == 2 else (entry, entry)
+    side = sc.entry_side
+    fl, fr = ((_out(sc.funnel[0], core, side=side), _out(sc.funnel[1], core, side=side)) if len(sc.funnel) == 2
+              else (entry, entry))
     # Queen charge / Queen walk: a preset QC, or a tailored plan built around Queen + Healers
     qc = sc.id.startswith("qc_") or ("Archer Queen" in sc.heroes_required and "Healer" in sc.army)
     steps: list[DeployStep] = []
@@ -58,7 +146,7 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
                     note = ""
             else:
                 where = f"on the {edge}, {landmark(a, p)}"
-            steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=p.x, y=p.y,
+            steps.append(DeployStep(t=t, kind=kind, unit=unit, count=count, x=round(p.x, 1), y=round(p.y, 1),
                                     note=(f"{where}. {note}" if note else where).strip(". ")))
 
     nearest_ad = min((th for th in a.key_threats if th.type == "AirDefense"),
@@ -68,7 +156,8 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
         if unit in BREAKERS:
             add(0, "troop", unit, n, entry, "open the wall in front of the entry")
         elif unit == "Lava Hound" and nearest_ad:
-            add(t_main - 10, "troop", unit, n, _out(Point(x=nearest_ad.x, y=nearest_ad.y), core, 6), "tank the nearest Air Defense")
+            add(t_main - 10, "troop", unit, n, _out(Point(x=nearest_ad.x, y=nearest_ad.y), core, 6, side),
+                "tank the nearest Air Defense")
         elif unit in TANKS:
             add(10, "troop", unit, n, entry, "tank in front, take the first hits")
         elif unit in FUNNEL:
@@ -90,12 +179,20 @@ def build(sc: Scenario, a: Analysis) -> list[DeployStep]:
     if sc.siege:
         add(t_main + 10, "siege", sc.siege, 1, entry, "carry the Clan Castle troops into the core")
     used: dict[str, int] = {}
+    aimed: dict[str, list[Point]] = {}
+    pack_t = 0 if qc else t_main
     for d in sc.spell_drops:
         if used.get(d.spell, 0) < sc.spells.get(d.spell, 0):
             used[d.spell] = used.get(d.spell, 0) + 1
-            add(d.t, "spell", d.spell, 1, Point(x=d.x, y=d.y), d.why)
-    for spell, n in sc.spells.items():  # spells without a planned target: keep for the core
-        add(110, "spell", spell, n - used.get(spell, 0), core, "spare: use on the core / where troops stall")
+            aimed.setdefault(d.spell, []).append(Point(x=d.x, y=d.y))
+            add(spell_time(d.spell, d.t, [fl, entry, fr], Point(x=d.x, y=d.y), pack_t, keep_planned=qc),
+                "spell", d.spell, 1, Point(x=d.x, y=d.y), d.why)
+    for spell, n in sc.spells.items():  # spells without a planned target: give them one on the attack path
+        left = n - used.get(spell, 0)
+        for p, why in _spare_targets(spell, a, sc, entry, aimed.get(spell, []))[:max(left, 0)]:
+            add(spell_time(spell, 0, [fl, entry, fr], p, pack_t), "spell", spell, 1, p, why)
+            left -= 1
+        add(110, "spell", spell, left, core, "spare: use on the core / where troops stall")
     steps.sort(key=lambda s: (s.t, s.kind != "troop"))
     t0 = steps[0].t if steps else 0  # times are "seconds after your first drop": the first drop is at 0
     for s in steps:
@@ -152,9 +249,9 @@ def _signed_dist(hull: list[tuple[float, float]], x: float, y: float) -> float:
     return -best if inside else best
 
 
-def make_safe(steps: list[DeployStep], layout: BaseLayout, core: Point) -> list[DeployStep]:
-    """Slide every troop/hero/siege drop straight away from the core until it is clear of the base's red zone
-    (all buildings + outer wall, plus a safety margin). Spells are cast inside the base, so they are left alone."""
+def make_safe(steps: list[DeployStep], layout: BaseLayout, core: Point, side: str | None = None) -> list[DeployStep]:
+    """Slide every troop/hero/siege drop out of the attacked side (or away from the core) until it is clear of the
+    base's red zone (all buildings + outer wall, plus a safety margin). Spells are cast inside the base: left alone."""
     hull = _hull(blocker_points(layout))
     if len(hull) < 3:
         return steps
@@ -166,7 +263,7 @@ def make_safe(steps: list[DeployStep], layout: BaseLayout, core: Point) -> list[
         if s.kind == "spell" or _signed_dist(hull, s.x, s.y) >= SAFETY:
             out.append(s)
             continue
-        vx, vy = s.x - core.x, s.y - core.y
+        vx, vy = SIDE_OUT.get(side or "", (s.x - core.x, s.y - core.y))
         n = math.hypot(vx, vy)
         if n < 0.1:  # drop on the core itself: head away from the base's middle, or to the top corner
             vx, vy = s.x - cx, s.y - cy
@@ -450,6 +547,11 @@ def classify(units: list) -> dict[str, dict]:
 def army_bar_prompt() -> str:
     names = sorted([*gamedata.troops(), *gamedata.spells(), *gamedata.heroes(), *gamedata.sieges()])
     return ("This is the bottom of a Clash of Clans ATTACK screen: the bar of troops, heroes, siege machine and "
-            "spells the player brought, each card with a 'x12'-style count (heroes and siege have no count).\n"
+            "spells the player brought, each card with a 'x12'-style count at the top (heroes and siege have no count; "
+            "the small number at the bottom-left is the LEVEL, not a count).\n"
+            "Spell cards: Freeze = light blue, Rage = purple potion, Haste = pink potion, Poison = orange with "
+            "skulls, Healing = yellow, Overgrowth = green leaves. Heroes are the 4 portrait cards between troops "
+            "and spells (Archer Queen purple hair/crown, Royal Champion blue helmet, Grand Warden purple beard, "
+            "Barbarian King, Minion Prince purple skin).\n"
             f"Use only these names: {', '.join(names)}.\n"
             "Return JSON only: {\"units\": [{\"name\": str, \"count\": int}]}")

@@ -196,8 +196,17 @@ def _print_window(hwnd: int, w: int, h: int, Image):
 
 # ---------- entry point ----------
 
+_REPLAY_AT = [0]
+
+
 def capture(source: str | None = None) -> tuple[bytes, str]:
     """Returns (png_bytes, method_used)."""
+    replay = os.environ.get("CAPTURE_REPLAY", "").strip()
+    if replay:  # testing only: serve saved screenshots in turn (e.g. a scout shot, then an attack shot)
+        names = [n.strip() for n in replay.split(",") if n.strip()]
+        name = names[_REPLAY_AT[0] % len(names)]
+        _REPLAY_AT[0] += 1
+        return (config.INPUTS_DIR / "bases" / name).read_bytes(), "replay"
     source = (source or config.CAPTURE_SOURCE or "auto").lower()
     errors = []
     if source in ("auto", "adb"):

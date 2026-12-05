@@ -32,10 +32,25 @@ def _has(armory: Armory, name: str) -> bool:
     return name in armory.troops
 
 
+MAX_HEROES = 4
+TAPPABLE_SIDES = ("top-left", "top-right")
+# which heroes to leave home when you own more than 4: flyers/ranged help air attacks, the King helps ground
+HERO_ORDER = {"air": ["Grand Warden", "Archer Queen", "Minion Prince", "Royal Champion", "Barbarian King"],
+              "ground": ["Archer Queen", "Grand Warden", "Barbarian King", "Royal Champion", "Minion Prince"]}
+
+
 def fit_army(t: dict, armory: Armory) -> tuple[dict, dict, list[str], str | None, list[str]]:
     """Scale the tactic's reference army to this player's camps. Returns army, spells, heroes, siege, missing."""
     missing: list[str] = []
     heroes = [h for h in t["heroes_used"] if h in armory.heroes]
+    if len(heroes) > MAX_HEROES:  # the game lets you take 4 heroes into a battle
+        order = HERO_ORDER["air" if t.get("path") == "air" else "ground"]
+
+        def rank_hero(h):  # role for this attack, and how far the hero is upgraded (a weak hero is left home)
+            u = armory.heroes[h]
+            ratio = u.level / u.max_level if u.level and u.max_level else 0.7
+            return h not in t["heroes_required"], (order.index(h) if h in order else 9) - 6 * ratio
+        heroes = sorted(heroes, key=rank_hero)[:MAX_HEROES]
     missing += [h for h in t["heroes_required"] if h not in armory.heroes]
 
     if armory.fixed_army is not None:  # custom army: keep it as given
@@ -233,7 +248,8 @@ def score_tactic(t: dict, a: Analysis, armory: Armory, stats_fn: StatsFn | None 
 
     # entry: weakest side for this tactic's damage type mix
     side_score = {s: aw * v["air"] + (1 - aw) * v["ground"] for s, v in a.sides.items()}
-    entry_side = min(side_score, key=side_score.get)
+    # only sides the player can actually tap: at full zoom-out the lower sides sit under the troop bar
+    entry_side = min(TAPPABLE_SIDES, key=lambda s: side_score.get(s, float("inf")))
     strongest = max(side_score.values()) or 1.0
     gap = (strongest - side_score[entry_side]) / strongest
 

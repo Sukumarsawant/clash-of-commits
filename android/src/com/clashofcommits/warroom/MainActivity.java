@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
         int pad = dp(16);
         col.setPadding(pad, pad, pad, pad);
 
-        TextView title = text("⚔ CoC AI War Room", 22, Color.rgb(245, 158, 11));
+        TextView title = text("⚔ WRIZZ", 22, Color.rgb(245, 158, 11));
         col.addView(title);
         col.addView(text("Overlay for scouting: the agents on your PC read the base and suggest attacks "
                 + "with 1★ / 2★ / 3★ chances. It never taps or plays for you.", 13, Color.LTGRAY));
@@ -109,15 +109,7 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(Color.rgb(17, 24, 39));
         sv.addView(col);
         setContentView(sv);
-        // shortcut: `am start -n <pkg>/.MainActivity --es action overlay|scout` starts the overlay and returns to the game
-        String act = getIntent().getStringExtra("action");
-        if (("overlay".equals(act) || "scout".equals(act)) && Settings.canDrawOverlays(this)) {
-            Intent i = new Intent(this, OverlayService.class);
-            i.setAction("scout".equals(act) ? OverlayService.ACTION_SCOUT : OverlayService.ACTION_SHOW);
-            startForegroundService(i);
-            moveTaskToBack(true);
-            return;
-        }
+        if (overlayShortcut(getIntent())) return;
         testConnection();
     }
 
@@ -125,13 +117,23 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        overlayShortcut(intent);
+    }
+
+    /** Test shortcut: `am start -n <pkg>/.MainActivity --es action overlay|scout|attack` = start the overlay /
+     *  press SCOUT / press START ATTACK on it, then go back to the game. Only presses the app's own buttons. */
+    private boolean overlayShortcut(Intent intent) {
         String act = intent.getStringExtra("action");
-        if (("overlay".equals(act) || "scout".equals(act)) && Settings.canDrawOverlays(this)) {
-            Intent i = new Intent(this, OverlayService.class);
-            i.setAction("scout".equals(act) ? OverlayService.ACTION_SCOUT : OverlayService.ACTION_SHOW);
-            startForegroundService(i);
-            moveTaskToBack(true);
-        }
+        if (act == null || !Settings.canDrawOverlays(this)) return false;
+        String a = "scout".equals(act) ? OverlayService.ACTION_SCOUT
+                : "attack".equals(act) ? OverlayService.ACTION_ATTACK
+                : "overlay".equals(act) ? OverlayService.ACTION_SHOW : null;
+        if (a == null) return false;
+        Intent i = new Intent(this, OverlayService.class);
+        i.setAction(a);
+        startForegroundService(i);
+        moveTaskToBack(true);
+        return true;
     }
 
     private void showOpacity() {

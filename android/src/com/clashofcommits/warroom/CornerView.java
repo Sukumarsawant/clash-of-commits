@@ -37,8 +37,9 @@ public class CornerView extends View {
 
     float[] corners() { return c.clone(); }
 
-    /** Default guess for a fully zoomed-out 16:9 screen. */
-    static float[] defaults() { return new float[]{0.5f, 0.06f, 0.92f, 0.5f, 0.5f, 0.94f, 0.08f, 0.5f}; }
+    /** Where the village corners sit when fully zoomed out on a 16:9 screen (measured on LDPlayer 1600x900):
+     *  left/right on screen, top/bottom right at the screen edge. */
+    static float[] defaults() { return new float[]{0.5f, 0.0f, 0.925f, 0.49f, 0.5f, 1.0f, 0.085f, 0.495f}; }
 
     static String encode(float[] k) {
         StringBuilder b = new StringBuilder();
@@ -82,7 +83,7 @@ public class CornerView extends View {
         float[] m = middle();
         knob.setColor(drag == 4 ? Color.rgb(250, 204, 21) : Color.argb(200, 255, 255, 255));
         cv.drawCircle(m[0] * w, m[1] * h, 9 * dp, knob);
-        String hint = "Drag the 4 corners onto the corners of the grass, then tap ✔ LOCK CORNERS";
+        String hint = "Set the guides once: drag the corners onto the village corners, then tap ✔ SAVE GUIDES";
         text.setTextSize(13 * dp);
         float tw = text.measureText(hint);
         knob.setColor(Color.argb(170, 0, 0, 0));

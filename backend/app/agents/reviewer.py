@@ -40,7 +40,7 @@ def run(state: dict, ctx) -> dict:
     else:
         briefing = _briefing(scenarios[0], scenarios[1:], a.enemy, a.scout_report)
     for s in scenarios:  # who/where/when script, used later by START ATTACK
-        s.deploy = deploy.make_safe(deploy.build(s, a), layout, a.core)
+        s.deploy = deploy.make_safe(deploy.build(s, a), layout, a.core, s.entry_side)
 
     run_id = memory.save_run(
         base_name=layout.name, defender_th=a.town_hall,

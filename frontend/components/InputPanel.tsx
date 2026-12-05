@@ -69,8 +69,8 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
       </div>
 
       <div>
-        <div className="mb-1 text-xs text-zinc-400">Enemy base</div>
-        <select className={sel} value={base} onChange={(e) => setBase(e.target.value)}>
+        <label htmlFor="enemy-base" className="mb-1 block text-xs text-zinc-400">Enemy base</label>
+        <select id="enemy-base" className={sel} value={base} onChange={(e) => setBase(e.target.value)}>
           <optgroup label="Layouts (JSON)">
             {inputs.layouts.map((l) => <option key={l} value={`layout:${l}`}>{l}</option>)}
           </optgroup>
@@ -78,7 +78,8 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
             {inputs.bases.map((b) => <option key={b} value={`image:${b}`}>{b}</option>)}
           </optgroup>
         </select>
-        <input type="file" accept=".png,.jpg,.jpeg,.webp" className="mt-1 text-xs"
+        <label htmlFor="base-image" className="sr-only">Upload enemy base screenshot</label>
+        <input id="base-image" type="file" accept=".png,.jpg,.jpeg,.webp" className="mt-1 text-xs"
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
       </div>
 
@@ -87,19 +88,21 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
         <div className="mb-1 flex gap-3 text-xs">
           {(["file", "tag", "army"] as const).map((m) => (
             <label key={m} className="flex items-center gap-1">
-              <input type="radio" checked={atkMode === m} onChange={() => setAtkMode(m)} />
+              <input type="radio" name="attacker-mode" checked={atkMode === m} onChange={() => setAtkMode(m)} />
               {m === "file" ? "saved profile" : m === "tag" ? "player tag (API)" : "custom army"}
             </label>
           ))}
         </div>
         {atkMode === "file" && (
-          <select className={sel} value={atkFile} onChange={(e) => setAtkFile(e.target.value)}>
+          <label htmlFor="attacker-profile" className="sr-only">Saved attacker profile</label>
+          <select id="attacker-profile" className={sel} value={atkFile} onChange={(e) => setAtkFile(e.target.value)}>
             {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
           </select>
         )}
-        {atkMode === "tag" && <input className={sel} placeholder="#YOURTAG" value={atkTag} onChange={(e) => setAtkTag(e.target.value)} />}
+        {atkMode === "tag" && <input aria-label="Your player tag" className={sel} placeholder="#YOURTAG" value={atkTag} onChange={(e) => setAtkTag(e.target.value)} />}
         {atkMode === "army" && (
-          <select className={sel} value={armyFile} onChange={(e) => setArmyFile(e.target.value)}>
+          <label htmlFor="custom-army" className="sr-only">Custom army</label>
+          <select id="custom-army" className={sel} value={armyFile} onChange={(e) => setArmyFile(e.target.value)}>
             {inputs.armies.map((p) => <option key={p}>{p}</option>)}
           </select>
         )}
@@ -110,22 +113,23 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
         <div className="mb-1 flex gap-3 text-xs">
           {(["none", "file", "tag"] as const).map((m) => (
             <label key={m} className="flex items-center gap-1">
-              <input type="radio" checked={defMode === m} onChange={() => setDefMode(m)} />
+              <input type="radio" name="defender-mode" checked={defMode === m} onChange={() => setDefMode(m)} />
               {m === "none" ? "none" : m === "file" ? "saved profile" : "player tag (API)"}
             </label>
           ))}
         </div>
         {defMode === "file" && (
-          <select className={sel} value={defFile} onChange={(e) => setDefFile(e.target.value)}>
+          <label htmlFor="defender-profile" className="sr-only">Saved enemy profile</label>
+          <select id="defender-profile" className={sel} value={defFile} onChange={(e) => setDefFile(e.target.value)}>
             {inputs.profiles.map((p) => <option key={p}>{p}</option>)}
           </select>
         )}
-        {defMode === "tag" && <input className={sel} placeholder="#ENEMYTAG" value={defTag} onChange={(e) => setDefTag(e.target.value)} />}
+        {defMode === "tag" && <input aria-label="Enemy player tag" className={sel} placeholder="#ENEMYTAG" value={defTag} onChange={(e) => setDefTag(e.target.value)} />}
       </div>
 
       <div>
         <div className="mb-1 text-xs text-zinc-400">Your rules (one per line), e.g. &quot;no air attacks&quot;, &quot;avoid lalo&quot;, &quot;no heroes&quot;</div>
-        <textarea className={`${sel} h-16`} value={rules} onChange={(e) => setRules(e.target.value)} />
+        <textarea aria-label="Your attack rules" className={`${sel} h-16`} value={rules} onChange={(e) => setRules(e.target.value)} />
       </div>
 
       <div className="flex gap-2">
@@ -142,7 +146,7 @@ export default function InputPanel({ running, onRun, paused, onPause, onResume }
         className="w-full rounded bg-red-700 px-3 py-2 font-semibold disabled:opacity-50">
         📷 Scout from emulator (LDPlayer)
       </button>
-      {err && <div className="text-xs text-red-400">{err}</div>}
+      {err && <div className="text-xs text-red-400" role="alert">{err}</div>}
     </div>
   );
 }

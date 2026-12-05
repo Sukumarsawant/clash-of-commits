@@ -8,3 +8,5 @@ python-dotenv
 python-multipart
 pillow
 pytest
+opencv-python-headless>=4.9
+numpy>=1.26
