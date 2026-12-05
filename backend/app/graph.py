@@ -98,6 +98,7 @@ class VillageState(TypedDict, total=False):
     current_coverage: Any
     resources: list
     builders: list
+    lab: Any              # LabStatus
     free_builders: int
     war: Any
     weights: dict

@@ -327,6 +327,17 @@ class Builder(BaseModel):
     task: str | None = None
 
 
+class Lab(BaseModel):
+    busy_until: str | None = None   # ISO time the current research ends; None = idle now
+    task: str | None = None
+
+
+class LabStatus(BaseModel):
+    idle: bool
+    free_at: str
+    task: str | None = None
+
+
 class WarSchedule(BaseModel):
     type: Literal["none", "regular", "CWL"] = "none"
     prep_start: str | None = None
@@ -344,6 +355,7 @@ class Village(BaseModel):
     resources: dict[str, int] = Field(default_factory=dict)     # gold / elixir / dark_elixir
     storage_cap: dict[str, int] = Field(default_factory=dict)   # optional override of the TH default
     builders: list[Builder] = Field(default_factory=list)
+    laboratory: Lab = Field(default_factory=Lab)
     heroes: list[dict] = Field(default_factory=list)            # {name, level, maxLevel, upgrading_until?}
     troops: list[dict] = Field(default_factory=list)
     war: WarSchedule = Field(default_factory=WarSchedule)
@@ -377,7 +389,8 @@ class UpgradeStep(BaseModel):
     resource: Resource
     cost: int
     hours: float
-    builder: int
+    builder: int                    # 0 = the Laboratory (slot "lab")
+    slot: Literal["builder", "lab"] = "builder"
     start: str
     end: str
     affordable_now: bool
@@ -417,6 +430,7 @@ class VillagePlan(BaseModel):
     resources: list[ResourceStatus] = Field(default_factory=list)
     builders: list[BuilderStatus] = Field(default_factory=list)
     free_builders: int = 0
+    lab: LabStatus | None = None
     war: WarSchedule = Field(default_factory=WarSchedule)
     weights: dict[str, float] = Field(default_factory=dict)      # category priority for THIS player
     weight_reasons: list[str] = Field(default_factory=list)

@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from app import gamedata
-from app.schemas import (GRID, BuilderStatus, Coverage, PlacedBuilding, Point, ResourceStatus, UpgradeStep,
+from app.schemas import (GRID, BuilderStatus, Coverage, LabStatus, PlacedBuilding, Point, ResourceStatus, UpgradeStep,
                          Village, WarSchedule)
 
 NOT_BUILT = ("TownHall", "BuilderHut")  # never "missing": one TH; huts are bought with gems
@@ -178,6 +178,21 @@ def builder_status(village: Village, now: datetime) -> list[BuilderStatus]:
         out.append(BuilderStatus(id=b["id"], busy=busy, free_at=iso(until if busy else now),
                                  task=b.get("task") if busy else None))
     return out
+
+
+def lab_status(village: Village, now: datetime) -> LabStatus:
+    lab = village.laboratory
+    lab = lab if isinstance(lab, dict) else lab.model_dump()
+    until = parse_time(lab.get("busy_until"))
+    busy = until is not None and until > now
+    return LabStatus(idle=not busy, free_at=iso(until if busy else now), task=lab.get("task") if busy else None)
+
+
+def lab_cost(to_level: int, top: int | None = None) -> tuple[str, int, float]:
+    """(resource, cost, hours) to research one troop level (approximate curve, see village.json "lab")."""
+    lab = data()["lab"]
+    f = max(0.05, min(1.0, to_level / (lab["top_level"] if not top else max(top, lab["top_level"]))))
+    return lab["resource"], int(lab["cost_top"] * f ** 1.6), round(lab["hours_top"] * f ** 1.3, 1)
 
 
 # ---------- 1. placement and coverage ----------
@@ -720,6 +735,13 @@ def candidates(village: Village, now: datetime) -> list[dict]:
         res, cost, hours = hero_cost(h["name"], lv + 1)
         out.append({"id": f"{h['name']}#1", "building": h["name"], "category": "hero", "new": False, "from": lv,
                     "to": lv + 1, "max": mx, "resource": res, "cost": cost, "hours": hours})
+    for t in village.troops:  # Laboratory research: one troop level at a time, in the lab slot
+        lv, mx = t.get("level", 0), t.get("maxLevel") or 0
+        if lv >= mx:
+            continue
+        res, cost, hours = lab_cost(lv + 1, mx)
+        out.append({"id": f"{t['name']}#lab", "building": t["name"], "category": "army", "new": False, "from": lv,
+                    "to": lv + 1, "max": mx, "resource": res, "cost": cost, "hours": hours, "lab": True})
     if th < 17:
         u = data()["upgrades"]["TownHall"]
         f = (th + 1) / 17
@@ -731,6 +753,13 @@ def candidates(village: Village, now: datetime) -> list[dict]:
 
 def war_effect(c: dict, start: datetime, end: datetime, war: WarSchedule) -> tuple[str, str]:
     """What this upgrade does around the war (or to the village if there is no war)."""
+    if c.get("lab"):
+        battle_ = parse_time(war.battle_start)
+        if war.type == "none" or not battle_:
+            return "none", "Research only; the troop stays usable at its old level meanwhile."
+        if end <= battle_:
+            return "ready_for_war", "Research done before attacks start: the new troop level is ready for the war."
+        return "none", "Still researching on war day: that troop attacks at its old level."
     kind = "hero" if c["category"] == "hero" else data()["upgrades"].get(c["building"], {}).get("war_effect", "none")
     battle, b_end = parse_time(war.battle_start), parse_time(war.battle_end)
     ends = f"ends {iso(end)}"
@@ -762,27 +791,51 @@ def war_effect(c: dict, start: datetime, end: datetime, war: WarSchedule) -> tup
 
 def sequence(village: Village, now: datetime, war: WarSchedule, w: dict[str, float], res: list[ResourceStatus],
              builders: list[BuilderStatus], rules: dict, excluded: set[str] = frozenset(),
-             max_steps: int | None = None) -> list[UpgradeStep]:
-    """Greedy: at each step take the best-scoring candidate given builder availability and money."""
+             max_steps: int | None = None, lab: LabStatus | None = None) -> list[UpgradeStep]:
+    """Greedy over two kinds of slots: every builder (buildings, heroes) and the Laboratory (troop research).
+    At each step the slot that frees first takes the best-scoring candidate given money and the war schedule.
+    A hero upgrade that would still run on war day is delayed until the war is over (heroes can't attack)."""
     cands = [c for c in candidates(village, now) if c["id"] not in excluded
              and c["building"] not in rules["no"] and c["category"] not in rules["no"]]
+    lab = lab or lab_status(village, now)
     fill = {r.resource: r.fill for r in res}
     cap = {r.resource: r.cap for r in res}
     spent = {r: 0 for r in RESOURCES}
     free_at = {b.id: parse_time(b.free_at) for b in builders}
+    free_at[0] = parse_time(lab.free_at)          # slot 0 = the Laboratory
+    idle_lab = lab.idle
     battle, b_end = parse_time(war.battle_start), parse_time(war.battle_end)
-    n = max_steps or max(6, min(15, 3 * len(builders)))
+    n = max_steps or max(8, min(24, 3 * len(builders) + 4 + 3 * len(village.heroes)))
     steps: list[UpgradeStep] = []
     while cands and len(steps) < n:
+        slots = [k for k in free_at if any(bool(c.get("lab")) == (k == 0) for c in cands)]
+        if not slots:
+            break
+        bid = min(slots, key=lambda k: free_at[k])
         best = None
-        bid = min(free_at, key=lambda k: free_at[k])
         for c in cands:
+            if bool(c.get("lab")) != (bid == 0):
+                continue
             r = c["resource"]
             have = village.resources.get(r, 0) - spent[r]
             wait_days = max(0.0, (c["cost"] - have) / income(village, r))
             start = max(free_at[bid], now + timedelta(days=wait_days))
             end = start + timedelta(hours=c["hours"])
+            extra = []
+            if c["category"] == "hero" and war.type != "none" and battle and end > battle and start < b_end:
+                start = b_end                      # key hero must be able to attack: wait until the war is over
+                end = start + timedelta(hours=c["hours"])
+                extra.append(f"delayed to {iso(start)[5:16].replace('T', ' ')} UTC: upgrading now would disable "
+                             f"{c['building']} for the {war.type} attacks")
             score, reasons = _score(c, w, fill, cap, start, end, now, war, battle, b_end, rules, wait_days)
+            reasons += extra
+            if c.get("lab"):
+                if idle_lab and free_at[0] <= now:
+                    score += 2.0
+                    reasons.append("+2.00 your Laboratory is idle: every idle hour is wasted research")
+                if battle and war.type != "none" and end <= battle:
+                    score += 1.5
+                    reasons.append("+1.50 finishes before the war attacks: a stronger army on war day")
             if best is None or score > best[0]:
                 best = (score, reasons, c, start, end, wait_days)
         score, reasons, c, start, end, wait_days = best
@@ -793,8 +846,8 @@ def sequence(village: Village, now: datetime, war: WarSchedule, w: dict[str, flo
         steps.append(UpgradeStep(
             order=len(steps) + 1, id=c["id"], building=c["building"], category=c["category"], new_building=c["new"],
             from_level=c["from"], to_level=c["to"], resource=c["resource"], cost=c["cost"], hours=c["hours"],
-            builder=bid, start=iso(start), end=iso(end), affordable_now=wait_days == 0,
-            score=round(score, 2), reasons=reasons, war_impact=impact, war_note=note))
+            builder=bid, slot="lab" if bid == 0 else "builder", start=iso(start), end=iso(end),
+            affordable_now=wait_days == 0, score=round(score, 2), reasons=reasons, war_impact=impact, war_note=note))
     return steps
 
 
@@ -967,6 +1020,9 @@ def overlay_lines(plan) -> list[str]:
         L.append(f"  {LABEL[r.resource]:<11} {_fmt_amount(r.amount):>6} / {_fmt_amount(r.cap):<6} {r.fill:>4.0%}  {r.status}")
     L.append(f"BUILDERS  {plan.free_builders}/{len(plan.builders)} free" + "".join(
         f"\n  #{b.id} busy until {b.free_at[5:16].replace('T', ' ')} ({b.task})" for b in plan.builders if b.busy))
+    if plan.lab is not None:
+        L.append("LAB  idle now" if plan.lab.idle else
+                 f"LAB  busy until {plan.lab.free_at[5:16].replace('T', ' ')} ({plan.lab.task})")
     if plan.war.type != "none":
         L.append(f"WAR  {plan.war.type}: attacks {plan.war.battle_start[5:16].replace('T', ' ')} -> "
                  f"{plan.war.battle_end[5:16].replace('T', ' ')} UTC")
@@ -981,8 +1037,10 @@ def overlay_lines(plan) -> list[str]:
             "none": ""}
     for s in plan.sequence:
         what = f"BUILD {s.building}" if s.new_building else f"{s.building} {s.from_level}->{s.to_level}"
+        if s.slot == "lab":
+            what = f"LAB {what}"
         L.append(f" {s.order:>2}. {what}  {_fmt_amount(s.cost)} {LABEL[s.resource]}, {_fmt_hours(s.hours)}, "
-                 f"B{s.builder} {s.start[5:16].replace('T', ' ')}→{s.end[5:16].replace('T', ' ')}  {icon[s.war_impact]}")
+                 f"{'Lab' if s.slot == 'lab' else 'B' + str(s.builder)} {s.start[5:16].replace('T', ' ')}→{s.end[5:16].replace('T', ' ')}  {icon[s.war_impact]}")
         if s.war_note:
             L.append(f"     {s.war_note}")
     for i in plan.issues:

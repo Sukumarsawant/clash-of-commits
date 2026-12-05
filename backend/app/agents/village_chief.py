@@ -14,8 +14,7 @@ def check(state: dict) -> list[Issue]:
     caps = {r.resource: r.cap for r in state["resources"]}
     issues: list[Issue] = []
     for s in steps:
-        if s.category == "hero" and s.war_impact == "hero_unavailable" and war.type != "none" and (
-                "no_heroes_war" in rules["flags"] or war.type == "CWL"):
+        if s.category == "hero" and s.war_impact == "hero_unavailable" and war.type != "none":
             issues.append(Issue(scenario=s.id, severity="block",
                                 message=f"{s.building} would be upgrading during the {war.type} attacks ({s.war_note})"))
         if s.cost > caps.get(s.resource, 1 << 62):
@@ -33,6 +32,11 @@ def check(state: dict) -> list[Issue]:
         issues.append(Issue(scenario="placement", severity="warn",
                             message=f"only {cov.buildings_protected_pct:.0f}% of buildings are reached by >=1 air and "
                                     f">=2 ground defenses (weak: {', '.join(sorted(set(cov.weak_buildings))[:5])})"))
+    lab = state.get("lab")
+    if lab is not None and lab.idle and not any(s.slot == "lab" and s.affordable_now for s in steps):
+        issues.append(Issue(scenario="lab", severity="warn",
+                            message="the Laboratory is idle but no research can start now (nothing affordable or "
+                                    "every troop is maxed): idle lab time is wasted"))
     for r in state["resources"]:
         if r.status in ("full", "near_full") and not any(s.resource == r.resource for s in steps[:max(1, state["free_builders"])]):
             issues.append(Issue(scenario="resources", severity="warn",
@@ -63,7 +67,7 @@ def run(state: dict, ctx) -> dict:
         s.order = n
     plan = VillagePlan(
         town_hall=state["village"].town_hall, resources=state["resources"], builders=state["builders"],
-        free_builders=state["free_builders"], war=state["war"], weights=state["weights"],
+        free_builders=state["free_builders"], lab=state.get("lab"), war=state["war"], weights=state["weights"],
         weight_reasons=state["weight_reasons"], sequence=seq, placement=state["placement"],
         coverage=state["coverage"], current_coverage=state.get("current_coverage"), issues=issues)
     plan.briefing = briefing(plan)
@@ -74,7 +78,13 @@ def run(state: dict, ctx) -> dict:
 def briefing(p: VillagePlan) -> str:
     res = ", ".join(f"{r.resource.replace('_', ' ')} {r.fill:.0%}" for r in p.resources)
     out = f"TH{p.town_hall}: storages {res}. {p.free_builders} of {len(p.builders)} builders free."
-    now = [s for s in p.sequence if s.affordable_now][:max(1, p.free_builders)]
+    now = [s for s in p.sequence if s.affordable_now and s.slot == "builder"][:max(1, p.free_builders)]
+    if p.lab is not None:
+        lab_now = next((s for s in p.sequence if s.slot == "lab" and s.affordable_now), None)
+        if p.lab.idle and lab_now:
+            out += f" Lab is idle: start {lab_now.building} {lab_now.from_level}->{lab_now.to_level} now."
+        elif p.lab.idle:
+            out += " Lab is idle but nothing is researchable now."
     if now:
         out += " Start now: " + "; ".join(f"{s.building} {s.from_level}->{s.to_level} (builder {s.builder}, "
                                          f"{s.hours / 24:.1f}d)" for s in now) + "."

@@ -632,5 +632,12 @@
   "10": 275,
   "11": 300,
   "14": 325
+ },
+ "lab": {
+  "_note": "approximate research cost/time curve for one troop level in the Laboratory: cost_top * (level/top_level)^1.6",
+  "resource": "elixir",
+  "cost_top": 9000000,
+  "hours_top": 216,
+  "top_level": 12
  }
 }

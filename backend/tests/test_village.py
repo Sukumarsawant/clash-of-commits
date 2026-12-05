@@ -62,7 +62,7 @@ def test_priority_adapts_to_the_village():
     assert f1["plan"].sequence[0].category == "defense"
     assert f2["plan"].sequence[0].category == "army" and f2["plan"].sequence[0].resource == "elixir"
     for s in f1["plan"].sequence:
-        assert s.reasons and s.builder in {b.id for b in f1["plan"].builders}
+        assert s.reasons and (s.builder in {b.id for b in f1["plan"].builders} or s.slot == "lab")
 
 
 def test_war_timing_and_hero_rule():
@@ -290,3 +290,55 @@ def test_layout_guide_uses_the_guide_corners(monkeypatch, tmp_path):
     th = r.json()["steps"][0]
     assert th["type"] == "TownHall" and abs(th["to_uv"]["u"] - 0.5) < 0.01 and abs(th["to_uv"]["v"] - 0.5) < 0.01
     assert any("corner guides" in n for n in r.json()["notes"])
+
+
+def _scenario(extra_war_hours=40):
+    """Idle lab, two builders finishing in 3h, a hero worth upgrading, war attacks in `extra_war_hours`."""
+    soon = (NOW + __import__("datetime").timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    battle = (NOW + __import__("datetime").timedelta(hours=extra_war_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return sample(1).model_copy(update={
+        "builders": [{"id": 1, "busy_until": soon, "task": "Cannon 22"}, {"id": 2, "busy_until": soon, "task": "Archer Tower 21"},
+                     {"id": 3, "busy_until": None, "task": None}],
+        "laboratory": {"busy_until": None, "task": None},
+        "heroes": [{"name": "Archer Queen", "level": 88, "maxLevel": 100}],
+        "resources": {"gold": 9_000_000, "elixir": 12_000_000, "dark_elixir": 370_000},
+        "war": WarSchedule(type="regular", battle_start=battle)})
+
+
+def test_idle_lab_gets_research_and_builders_are_scheduled_around_busy_ones():
+    final, events = run(_scenario())
+    plan = final["plan"]
+    assert plan.lab.idle
+    lab_steps = [s for s in plan.sequence if s.slot == "lab"]
+    assert lab_steps and lab_steps[0].builder == 0 and lab_steps[0].affordable_now
+    assert any("Laboratory is idle" in r for r in lab_steps[0].reasons)
+    # builders 1 and 2 are busy for 3h: nothing is scheduled on them before they free up
+    soon = vg.parse_time("2026-12-05T15:00:00Z")
+    for s in plan.sequence:
+        if s.slot == "builder" and s.builder in (1, 2):
+            assert vg.parse_time(s.start) >= soon
+    text = " ".join(e.content for e in events)
+    assert "Laboratory idle" in text and "2 builders finishing within 3h" in text
+    assert "Lab is idle" in plan.briefing
+
+
+def test_hero_upgrade_never_runs_on_war_day():
+    final, _ = run(_scenario(extra_war_hours=40))
+    plan = final["plan"]
+    battle, b_end = vg.parse_time(plan.war.battle_start), vg.parse_time(plan.war.battle_end)
+    heroes = [s for s in plan.sequence if s.category == "hero"]
+    assert heroes
+    for s in heroes:   # a long hero upgrade can't finish before the attacks: it waits until the war is over
+        start, end = vg.parse_time(s.start), vg.parse_time(s.end)
+        assert end <= battle or start >= b_end
+        assert s.war_impact != "hero_unavailable"
+    # with the hero as the only real candidate, the free builder would start it now: the planner delays it instead
+    v = _scenario().model_copy(update={"buildings": [], "troops": []})
+    war = vg.normalize_war(v.war)
+    rules = vg.parse_rules([])
+    res = vg.resource_status(v)
+    w, _ = vg.weights(v, vg.progress(v), res, war, NOW, rules)
+    hero = next(s for s in vg.sequence(v, NOW, war, w, res, vg.builder_status(v, NOW), rules) if s.category == "hero")
+    assert vg.parse_time(hero.start) >= vg.parse_time(war.battle_end) and any("delayed" in r for r in hero.reasons)
+    # and the Chief Reviewer verifies it: no blocking issue about heroes
+    assert not [i for i in plan.issues if i.severity == "block" and "attacks" in i.message]
