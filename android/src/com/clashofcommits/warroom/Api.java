@@ -158,8 +158,17 @@ final class Api {
             if (!r.trim().isEmpty()) rules.put(r.trim());
         }
         b.put("rules", rules);
+        if (guidesOn(c)) {  // the yellow guide marks: the player lines the village up with them
+            float[] k = CornerView.defaults();
+            JSONArray cs = new JSONArray();
+            for (int i = 0; i < 4; i++) cs.put(new JSONArray().put(k[2 * i]).put(k[2 * i + 1]));
+            b.put("corners", cs);
+        }
         return b;
     }
+
+    /** Corner guides are on unless the player turned them off with the ⌖ button. */
+    static boolean guidesOn(Context c) { return prefs(c).getBoolean("guides", true); }
 
     static String pct(double v) {
         return Math.round(v * 100) + "%";

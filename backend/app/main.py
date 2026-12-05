@@ -18,7 +18,7 @@ from app.events import bus
 from app.graph import run_battle, run_village
 from app.guardrails import RunCancelled, control
 from app.llm import get_llm, llm_configured, providers_from_config
-from app.schemas import AgentEvent, AttackRequest, BaseLayout, OutcomeRequest, RunRequest, Scenario, ScoutRequest, VillageRequest, VillageBuilding, VillagePlan, VillageScoutRequest, WarSchedule
+from app.schemas import AgentEvent, AttackRequest, BaseLayout, Calibration, OutcomeRequest, RunRequest, Scenario, ScoutRequest, VillageRequest, VillageBuilding, VillagePlan, VillageScoutRequest, WarSchedule
 
 app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
@@ -642,6 +642,10 @@ async def _own_village_image(req: VillageScoutRequest, progress) -> tuple[str, b
     return image, _input_path("bases", image).read_bytes()
 
 
+async def _none():
+    return None, None
+
+
 async def _vision(fn, *args, what: str):
     """One vision read; None (with the reason) instead of failing the whole plan."""
     try:
@@ -803,17 +807,22 @@ async def _layout_guide(req: VillageScoutRequest, progress) -> dict:
     cal = village_mod.default_calibration(w, h)
     tray: list = []
     notes = []
+    fixed = bool(req.corners)
+    if fixed:  # the player lined the grid up with the corner guides: exact, no AI grid read
+        cal = Calibration.from_corners(req.corners, w, h)
+        notes.append("Ghost base placed on the corner guides.")
     llm = get_llm()
     if llm is not None:
-        await _say(progress, "Reading the editor grid and the building tray (AI vision)…")
+        await _say(progress, "Reading the building tray" + ("" if fixed else " and the editor grid") + " (AI vision)…")
         (grid, e1), (tray_r, e2) = await asyncio.gather(
-            _vision(vision.read_grid, img_bytes, llm, what="the grid corners"),
+            _vision(vision.read_grid, img_bytes, llm, what="the grid corners") if not fixed else _none(),
             _vision(vision.read_tray, img_bytes, llm, what="the building tray"))
         notes += [e for e in (e1, e2) if e]
-        if grid and grid.get("calibration"):
-            cal = grid["calibration"]
-        else:
-            notes.append("Grid corners not found: targets assume a centred, fully zoomed-out grid.")
+        if not fixed:
+            if grid and grid.get("calibration"):
+                cal = grid["calibration"]
+            else:
+                notes.append("Grid corners not found: targets assume a centred, fully zoomed-out grid.")
         tray = tray_r or []
     else:
         notes.append("No AI key: targets assume a centred, fully zoomed-out grid; find each building in the tray yourself.")

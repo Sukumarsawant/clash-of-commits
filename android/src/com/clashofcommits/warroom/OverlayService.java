@@ -166,7 +166,7 @@ public class OverlayService extends Service {
 
     private GuideView guides;  // fixed yellow corner marks, toggled by the ⌖ button
 
-    private boolean guidesOn() { return Api.prefs(this).getBoolean("guides", false); }
+    private boolean guidesOn() { return Api.guidesOn(this); }  // on by default: shown while scouting, attacking and laying out
 
     private void toggleGuides(Button b) {
         boolean on = !guidesOn();
@@ -1376,8 +1376,8 @@ public class OverlayService extends Service {
             nextBtn.setVisibility(View.VISIBLE);
             nextBtn.setText("REALIGN");
             status.setTextColor(Color.rgb(228, 228, 231));
-            status.setText("Ghost base shown. Drag each real building (from the tray or the village) onto its ghost: "
-                    + "red defense, purple army, yellow resource, cyan walls. Not lined up? Zoom out fully and press REALIGN.");
+            status.setText("Ghost base shown on the yellow corner marks. Drag each real building (from the tray or the village) onto its ghost: "
+                    + "red defense, purple army, yellow resource, cyan walls. Not lined up? Move the grid corners into the yellow marks and press REALIGN.");
             tts.speak("Ghost base ready. Drag your buildings under it.", TextToSpeech.QUEUE_FLUSH, null, "lay");
         });
     }

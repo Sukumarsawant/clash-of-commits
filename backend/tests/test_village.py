@@ -270,3 +270,23 @@ def test_markers_carry_level1_building_art():
     assert by["MultiArcherTower"]["image"].endswith("/multi-archer_tower/level_1.webp")
     assert by["BuilderHut"]["image"].endswith("/builder%27s_hut/level_1.webp")
     assert by["Wall"]["image"].endswith("/wall/level_1.webp")
+
+
+def test_layout_guide_uses_the_guide_corners(monkeypatch, tmp_path):
+    import shutil
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app import config, main
+    shutil.copytree(config.INPUTS_DIR / "villages", tmp_path / "villages")
+    (tmp_path / "bases").mkdir()
+    Image.new("RGB", (1000, 500)).save(tmp_path / "bases" / "home.png")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    monkeypatch.setattr(main, "get_llm", lambda: None)
+    corners = [[0.5, 0.1], [0.9, 0.5], [0.5, 0.9], [0.1, 0.5]]   # a diamond: the grid centre is the screen centre
+    with TestClient(main.app) as c:
+        r = c.post("/village/layout-guide", json={"village_file": "village_01.json", "image_file": "home.png",
+                                                  "corners": corners})
+    assert r.status_code == 200, r.text
+    th = r.json()["steps"][0]
+    assert th["type"] == "TownHall" and abs(th["to_uv"]["u"] - 0.5) < 0.01 and abs(th["to_uv"]["v"] - 0.5) < 0.01
+    assert any("corner guides" in n for n in r.json()["notes"])

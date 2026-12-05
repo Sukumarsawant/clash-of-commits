@@ -288,6 +288,9 @@ class ScoutRequest(BaseModel):
     image_file: str | None = None
     capture_source: str | None = None   # auto | adb | window
     background: bool = False            # True: return {"job"} at once, poll GET /jobs/{job} (overlays)
+    # the village's 4 corners (top, right, bottom, left) as [u, v] screen fractions: the yellow guide marks the
+    # player lined the game up with. When given they place the ghost base exactly (no AI grid read needed).
+    corners: list[list[float]] | None = Field(default=None, min_length=4, max_length=4)
     attacker_tag: str | None = None
     attacker_file: str | None = None
     custom_army_file: str | None = None
@@ -435,6 +438,9 @@ class VillageRequest(BaseModel):
 
 class VillageScoutRequest(VillageRequest):
     """Overlay 'Defense plan': capture the player's own village (or use image_file), read it, plan."""
+    # the village's 4 corners (top, right, bottom, left) as [u, v] screen fractions: the yellow guide marks the
+    # player lined the game up with. When given they place the ghost base exactly (no AI grid read needed).
+    corners: list[list[float]] | None = Field(default=None, min_length=4, max_length=4)
     image_file: str | None = None
     capture_source: str | None = None   # auto | adb | window
     background: bool = False            # True: return {"job"} at once, poll GET /jobs/{job} (overlays)
