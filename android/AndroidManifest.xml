@@ -19,7 +19,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".DashboardActivity" android:exported="false" android:label="Vizzard Dashboard" />
+        <activity android:name=".DashboardActivity" android:exported="false" android:label="Vizzard War Discussion Room" />
 
         <service android:name=".OverlayService" android:exported="false" />
     </application>

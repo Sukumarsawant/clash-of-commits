@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard: the agent team at work. Who is on the team, what each one said, what the critics rejected and why,
+ * War Discussion Room: the agent team at work. Who is on the team, what each one said, what the critics rejected and why,
  * the conversation in order (rounds, proposals, critiques, verdicts), and a history of past runs to look back at.
  * Same look as the setup screen and the overlay: black surface, thin light borders, zinc text, amber accents.
  * Read-only: it only reads the PC's /events (live), /sessions and /sessions/{id} (history).
@@ -91,7 +91,7 @@ public class DashboardActivity extends Activity {
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(12), 0, 0, 0);
-        TextView title = text("Dashboard", 20, Color.WHITE, true);
+        TextView title = text("War Discussion Room", 20, Color.WHITE, true);
         liveStatus = text("Connecting…", 12, MUTED, false);
         liveStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titles.addView(title);

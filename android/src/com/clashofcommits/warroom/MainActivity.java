@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
         col.addView(text("Scouting, attack and defense overlay. The agents on your PC read the base and suggest "
                 + "attacks, upgrades and layouts. It never taps or plays for you.", 13, MUTED));
 
-        Button dash = button("Open dashboard", true);
+        Button dash = button("Open War Discussion Room", true);
         dash.setOnClickListener(v -> startActivity(new Intent(this, DashboardActivity.class)));
         col.addView(dash);
         col.addView(text("Live agent conversation, what the critics rejected, and past runs.", 12, MUTED));
