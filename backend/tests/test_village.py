@@ -536,6 +536,11 @@ def test_self_scout_endpoint_saves_then_plans_from_the_saved_village(monkeypatch
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["summary"]["town_hall"] == 16 and out["summary"]["upgradable"] == 1 and not out["summary"]["lab_idle"]
+    assert out["summary"]["buildings"] == 2, out["notes"]          # the home screen's buildings are read, not 0
+    text = "\n".join(out["lines"])
+    for word in ("WAR", "YOU HAVE", "START NOW"):
+        assert word in text
+    assert out["speech"].startswith("Village scouted and saved.")
     snap = c.get("/village/snapshot").json()
     assert snap["snapshot"]["id"] == out["id"] and snap["scout_due"] is False
     plan = c.post("/village/plan", json={}).json()["plan"]                # now plans from the saved village
@@ -552,3 +557,41 @@ def test_autopilot_tells_you_to_scout_when_you_never_have(monkeypatch):
     assert c.post("/village/watch", json={}).json()["ok"]
     alerts = c.get("/village/alerts").json()["alerts"]
     assert any(a["kind"] == "scout" and "scouted your village" in a["text"] for a in alerts)
+
+
+def test_advice_reports_the_war_phases_and_what_to_start():
+    war = WarSchedule(type="regular", prep_start="2026-12-06T08:00:00Z", battle_start="2026-12-07T07:00:00Z")
+    v = sample(1).model_copy(update={"war": war, "laboratory": {"busy_until": None, "task": None}})
+    final, _ = run(v)
+    lines, speech = vg.advice(final["plan"], NOW)
+    text = "\n".join(lines)
+    assert "war coming: preparation starts in" in text and "attacks 12-07 07:00 UTC" in text.replace("·  attacks", "attacks").replace("  ", " ") or "12-07 07:00" in text
+    assert "START NOW" in text and "YOU HAVE" in text and "Needs most" in text
+    assert "war attack period starts in" in speech and "builders are free" in speech
+    # phases
+    assert "PREPARATION is on" in vg.war_lines(vg.normalize_war(war), datetime(2026, 12, 6, 20, tzinfo=timezone.utc))[0]
+    assert "ATTACKS are on now" in vg.war_lines(vg.normalize_war(war), datetime(2026, 12, 7, 12, tzinfo=timezone.utc))[0]
+    assert "No war right now" in vg.war_lines(WarSchedule(), NOW)[0] and "unknown" in vg.war_lines(WarSchedule(), NOW, known=False)[0]
+
+
+def test_advice_endpoint_uses_the_saved_village_without_screenshots(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, village_finder as vf
+    c = TestClient(main.app)
+    assert c.post("/village/advice", json={}).status_code == 400       # nothing scouted, no file
+    v, summary = _scouted_village()
+    vf.save(v.model_dump(), summary)
+    r = c.post("/village/advice", json={}).json()
+    assert "START NOW" in "\n".join(r["lines"]) and r["speech"]
+
+
+def test_scan_stops_at_max_pages(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import capture, config, main
+    (tmp_path / "bases").mkdir()
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    shots = iter([_png_bytes(i) for i in range(1, 8)])
+    monkeypatch.setattr(capture, "capture", lambda source=None: (next(shots), "fake"))
+    c = TestClient(main.app)
+    res = [c.post("/village/scan?max_pages=4" + ("&reset=true" if i == 0 else "")).json() for i in range(6)]
+    assert [r["pages"] for r in res] == [1, 2, 3, 4, 4, 4] and not res[4]["new"]

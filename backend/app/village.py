@@ -1401,3 +1401,83 @@ def scout_lines(v: Village, summary: dict, now: datetime) -> list[str]:
         out.append(f"  {r['name']} -> {r.get('level')}  {_fmt_amount(r['cost']) if r.get('cost') else '?'} "
                    f"{LABEL.get(r.get('resource') or 'gold', '')}, {_fmt_hours(r['hours']) if r.get('hours') else '?'}")
     return out
+
+
+# ---------- advice after a scout: war, loot, builders, lab -> what to start now ----------
+
+def _until(t: datetime, now: datetime) -> str:
+    h = (t - now).total_seconds() / 3600
+    return f"in {_fmt_hours(h)}" if h >= 0 else f"{_fmt_hours(-h)} ago"
+
+
+def war_lines(war: WarSchedule, now: datetime, known: bool = True) -> list[str]:
+    """Is a war coming, when does preparation start, when do the attacks start and end."""
+    if war.type == "none":
+        return (["No war right now."] if known else
+                ["War unknown: put your player tag in the setup screen so I can read your clan's war from the CoC API."])
+    prep, battle, end = parse_time(war.prep_start), parse_time(war.battle_start), parse_time(war.battle_end)
+
+    def d(t):
+        return iso(t)[5:16].replace("T", " ") + " UTC"
+    if now < prep:
+        phase = f"{war.type} war coming: preparation starts {_until(prep, now)}."
+    elif now < battle:
+        phase = f"{war.type} war PREPARATION is on: attacks start {_until(battle, now)}."
+    elif now < end:
+        phase = f"{war.type} war ATTACKS are on now: they end {_until(end, now)}."
+    else:
+        phase = f"The last {war.type} war has ended."
+    return [phase, f"Preparation {d(prep)}  ·  attacks {d(battle)}  ·  end {d(end)}"]
+
+
+def advice(plan, now: datetime, war_known: bool = True) -> tuple[list[str], str]:
+    """The decision after the scout, as overlay lines (headings in CAPS become cards) and a short spoken summary."""
+    L: list[str] = ["WAR"] + war_lines(plan.war, now, war_known)
+    res = {r.resource: r for r in plan.resources}
+    L += ["", "YOU HAVE",
+          "Loot  " + ", ".join(f"{LABEL[k]} {_fmt_amount(r.amount)}/{_fmt_amount(r.cap)} ({r.status})" for k, r in res.items()),
+          f"Builders  {plan.free_builders}/{len(plan.builders)} free" + "".join(
+              f"  ·  #{b.id} free {b.free_at[5:16].replace('T', ' ')}" for b in plan.builders if b.busy)]
+    if plan.lab is not None:
+        L.append("Lab  idle now" if plan.lab.idle else f"Lab  busy until {plan.lab.free_at[5:16].replace('T', ' ')} ({plan.lab.task})")
+    lead = sorted(((w, c) for c, w in plan.weights.items() if c != "townhall"), reverse=True)
+    names = {"defense": "defenses", "army": "army / troops", "hero": "heroes", "resource": "resource buildings"}
+    L.append("Needs most  " + " > ".join(names.get(c, c) for _, c in lead))
+    now_builder = [s for s in plan.sequence if s.slot == "builder" and s.affordable_now][:max(0, plan.free_builders)]
+    now_lab = next((s for s in plan.sequence if s.slot == "lab" and s.affordable_now), None) if (plan.lab and plan.lab.idle) else None
+
+    def row(s) -> str:
+        what = f"BUILD {s.building}" if s.new_building else f"{s.building} {s.from_level}->{s.to_level}"
+        return (f"{what}: {_fmt_amount(s.cost)} {LABEL[s.resource]}, {_fmt_hours(s.hours)}, ends "
+                f"{s.end[5:16].replace('T', ' ')}. {s.war_note}")
+    L += ["", "START NOW"]
+    if not now_builder and now_lab is None:
+        L.append("Nothing to start right now (no free builder or lab, or you can't afford it yet).")
+    for s in now_builder:
+        L.append(f"Builder {s.builder}: " + row(s))
+    if now_lab is not None:
+        L.append("Lab: " + row(now_lab))
+    later = [s for s in plan.sequence if s not in now_builder and s is not now_lab][:5]
+    if later:
+        L += ["", "NEXT UP"] + [f"{s.order}. {'Lab ' if s.slot == 'lab' else ''}" + row(s) +
+                               ("" if s.affordable_now else " (save up first)") for s in later]
+    top = (now_builder or [None])[0] or now_lab
+    if top is not None:
+        L += ["", "WHY"] + [f"{top.building}: {r}" for r in top.reasons[:4]]
+    for i in plan.issues:
+        L.append(("⚠ " if i.severity == "warn" else "⛔ ") + i.message)
+    # spoken summary: short, plain sentences, no symbols
+    sp = []
+    battle = parse_time(plan.war.battle_start) if plan.war.type != "none" else None
+    sp.append(f"A {plan.war.type} war attack period starts {_until(battle, now)}." if battle and battle > now else
+              "No war is coming." if war_known and plan.war.type == "none" else
+              "War status is unknown." if not war_known else "")
+    sp.append(f"{plan.free_builders} of {len(plan.builders)} builders are free"
+              + (" and the laboratory is idle." if plan.lab and plan.lab.idle else "."))
+    if now_builder:
+        sp.append("Start " + " and ".join(f"{s.building} to level {s.to_level}" for s in now_builder) + " now.")
+    if now_lab is not None:
+        sp.append(f"Research {now_lab.building} to level {now_lab.to_level} in the laboratory.")
+    if not now_builder and now_lab is None:
+        sp.append("Nothing to start right now.")
+    return L, " ".join(x for x in sp if x)

@@ -654,10 +654,10 @@ async def _none():
     return None, None
 
 
-async def _vision(fn, *args, what: str):
+async def _vision(fn, *args, what: str, **kw):
     """One vision read; None (with the reason) instead of failing the whole plan."""
     try:
-        return await asyncio.to_thread(fn, *args), None
+        return await asyncio.to_thread(lambda: fn(*args, **kw)), None
     except Exception as exc:  # noqa: BLE001
         return None, f"Could not read {what} ({str(exc)[:120]})."
 
@@ -694,8 +694,8 @@ async def _village_scout(req: VillageScoutRequest, progress) -> dict:
         (hud, e1), (grid, e2), (layout, e3) = await asyncio.gather(
             _vision(vision.read_village_hud, img_bytes, llm, what="the resource bar"),
             _vision(vision.read_grid, img_bytes, llm, what="the grid corners"),
-            _vision(vision.read_base, img_bytes, IMAGE_EXT[Path(image).suffix.lower()], llm, image,
-                    what="the buildings"))
+            _vision(vision.read_base, img_bytes, IMAGE_EXT[Path(image).suffix.lower()], llm, name=image,
+                    fallback_th=v.town_hall if v.town_hall > 1 else None, what="the buildings"))
         notes += [e for e in (e1, e2, e3) if e]
         if hud:
             v, hud_notes = village_mod.apply_hud(v, hud, now)
@@ -850,7 +850,7 @@ def _differs(a: list[int], b: list[int], bits: int = 10) -> bool:
 
 
 @app.post("/village/scan")
-async def village_scan(reset: bool = False, source: str | None = None):
+async def village_scan(reset: bool = False, source: str | None = None, max_pages: int = SCAN_MAX_PAGES):
     """One read-only capture for the scroll-scan. Returns whether the screen is new (the list moved)."""
     if reset:
         _scan["hashes"].clear()
@@ -860,7 +860,7 @@ async def village_scan(reset: bool = False, source: str | None = None):
     except capture.CaptureError as exc:
         raise HTTPException(503, f"capture failed: {exc}")
     h = _ahash(png)
-    new = len(_scan["names"]) < SCAN_MAX_PAGES and all(_differs(h, x) for x in _scan["hashes"])
+    new = len(_scan["names"]) < min(max_pages, SCAN_MAX_PAGES) and all(_differs(h, x) for x in _scan["hashes"])
     if new:
         _scan["hashes"].append(h)
         _scan["names"].append(_save_capture(png))
@@ -968,7 +968,8 @@ async def _self_scout(req: SelfScoutRequest, progress) -> dict:
         home = img(req.home_file)
         jobs["hud"] = _vision(vision.read_village_hud, home, llm, what="the resource bar")
         jobs["layout"] = _vision(vision.read_base, home, IMAGE_EXT[Path(req.home_file).suffix.lower()], llm,
-                                 req.home_file, what="the buildings")
+                                 name=req.home_file, fallback_th=base.town_hall if base.town_hall > 1 else None,
+                                 what="the buildings")
     if req.builders_file:
         jobs["busy"] = _vision(vision.read_builders_panel, img(req.builders_file), llm, what="the builder panel")
     for i, n in enumerate(req.build_files):
@@ -998,8 +999,27 @@ async def _self_scout(req: SelfScoutRequest, progress) -> dict:
         raise HTTPException(422, "couldn't read your Town Hall level: scout from the home screen first")
     sid = village_finder.save(v.model_dump(), summary)
     lines = village_mod.scout_lines(v, summary, now)
-    await _say(progress, f"Village saved (snapshot #{sid}).")
-    return {"id": sid, "summary": summary, "lines": lines, "notes": notes}
+    await _say(progress, f"Village saved (snapshot #{sid}). Checking the war and planning what to upgrade…")
+    adv_lines, speech = await asyncio.to_thread(_advice_blocking, v, req, now)
+    return {"id": sid, "summary": summary, "lines": lines + [""] + adv_lines, "notes": notes,
+            "speech": ("Village scouted and saved. " + speech)}
+
+
+def _advice_blocking(v, req: VillageRequest, now: datetime) -> tuple[list[str], str]:
+    """Plan (no AI) for this village and turn it into the post-scout advice: war, loot, builders, lab."""
+    ctx = Ctx(emit=lambda ev: None, llm=None, deadline=time.time() + 60)
+    final = run_village({"village": v, "now": now, "rules": [r for r in req.rules if r.strip()]}, ctx)
+    return village_mod.advice(final["plan"], now, war_known=bool(req.player_tag) or v.war.type != "none")
+
+
+@app.post("/village/advice")
+async def village_advice(req: VillageRequest):
+    """No screenshots, no AI: what to upgrade now from your saved village (Village Finder) or a village file,
+    using the current war schedule (from the CoC API when a player tag is given)."""
+    inputs = _resolve_village(req)
+    now = inputs.get("now") or datetime.now(timezone.utc)
+    lines, speech = await asyncio.to_thread(_advice_blocking, inputs["village"], req, now)
+    return {"lines": lines, "speech": speech, "notes": inputs.get("notes", [])}
 
 
 @app.get("/village/snapshot")
