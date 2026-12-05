@@ -295,6 +295,13 @@ public class OverlayService extends Service {
         rescoutBtn.setVisibility(View.GONE);
         rescoutBtn.setOnClickListener(v -> { if (!busy && !attacking) scout(); });
         header.addView(rescoutBtn);
+        Button dashBtn = small("▤");   // opens the dashboard (agents, critiques, history) in the app
+        dashBtn.setOnClickListener(v -> {
+            Intent i = new Intent(this, DashboardActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        });
+        header.addView(dashBtn);
         Button eye = small("◎");
         eye.setOnClickListener(v -> toggleBuildingOverlay());
         Button guideBtn = small("⌖");
@@ -308,6 +315,7 @@ public class OverlayService extends Service {
         close.setOnClickListener(v -> stopSelf());
         tip(rescoutBtn, "Scout the base again");
         tip(eye, "Show / hide the building markers");
+        tip(dashBtn, "Dashboard: the agents' conversation, critiques and past runs");
         tip(guideBtn, "Corner guides on / off. Long-press to drag the 4 marks onto your village corners (saved).");
         guideBtn.setOnLongClickListener(v -> {
             if (fit == null && !busy) showFit(null);   // drag the 4 corners, then LOCK CORNERS: they become the guides

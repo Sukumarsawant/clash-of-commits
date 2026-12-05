@@ -30,7 +30,7 @@ Alternatively, drag `coc-war-room.apk` onto the LDPlayer window to install it.
 ## Use
 1. On the PC: `cd backend && .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
 2. In LDPlayer, open **CoC War Room**, then:
-   - Backend URL `http://10.0.2.2:8000` (that's the PC as seen from LDPlayer) → **Test connection**
+   - Tap **Check connection** to confirm the PC server is running.
    - Pick your army profile, or type your tag. Optionally add the enemy tag and rules.
    - Set the opacity (30–100%).
    - **1) Allow "display over other apps"** (one time).

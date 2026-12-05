@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 
 /** Tiny HTTP + settings helper. The War Room backend runs on the PC; inside LDPlayer the PC is 10.0.2.2. */
 final class Api {
+    /** The backend: the PC as the emulator sees it. Fixed; the app has no setting for it. */
     static final String DEFAULT_URL = "http://10.0.2.2:8000";
 
     private Api() {}
@@ -30,12 +31,10 @@ final class Api {
         String w = working;
         if (w != null) return w;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {  // no network on the UI thread
-            String saved0 = prefs(c).getString("url", DEFAULT_URL).trim();
-            return saved0.endsWith("/") ? saved0.substring(0, saved0.length() - 1) : saved0;
+            return DEFAULT_URL;
         }
         java.util.List<String> cand = new java.util.ArrayList<>();
-        String saved = prefs(c).getString("url", DEFAULT_URL).trim();
-        cand.add(saved.endsWith("/") ? saved.substring(0, saved.length() - 1) : saved);
+        cand.add(DEFAULT_URL);
         cand.add("http://127.0.0.1:8000");     // adb reverse tunnel (adb reverse tcp:8000 tcp:8000)
         cand.add("http://10.0.2.2:8000");      // classic emulator -> PC alias
         for (String ip : HostIps.IPS) cand.add("http://" + ip + ":8000");
@@ -51,7 +50,6 @@ final class Api {
             try {
                 if ("ok".equals(get(u + "/health", 1500).optString("status"))) {
                     working = u;
-                    prefs(c).edit().putString("url", u).apply();
                     return u;
                 }
             } catch (Exception ignored) {}

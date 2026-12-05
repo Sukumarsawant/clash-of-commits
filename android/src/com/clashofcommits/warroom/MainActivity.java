@@ -26,7 +26,7 @@ import java.util.List;
 
 /** Setup screen: backend address, your army, rules, opacity; then start the overlay and go back to the game. */
 public class MainActivity extends Activity {
-    private EditText url, tag, enemy, rules;
+    private EditText tag, enemy, rules;
     static final String NO_VILLAGE = "(read from screen only)";
     private Spinner army, village;
     private final List<String> villages = new ArrayList<>();
@@ -69,10 +69,11 @@ public class MainActivity extends Activity {
         col.addView(text("Scouting, attack and defense overlay. The agents on your PC read the base and suggest "
                 + "attacks, upgrades and layouts. It never taps or plays for you.", 13, MUTED));
 
-        col.addView(label("Backend URL (War Room server on your PC; LDPlayer: 10.0.2.2)"));
-        url = edit(p.getString("url", Api.DEFAULT_URL));
-        col.addView(url);
-        Button test = button("Test connection / load profiles", false);
+        Button dash = button("Open dashboard", true);
+        dash.setOnClickListener(v -> startActivity(new Intent(this, DashboardActivity.class)));
+        col.addView(dash);
+        col.addView(text("Live agent conversation, what the critics rejected, and past runs.", 12, MUTED));
+        Button test = button("Check connection", false);
         test.setOnClickListener(v -> testConnection());
         col.addView(test);
 
@@ -113,10 +114,7 @@ public class MainActivity extends Activity {
         perm.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:" + getPackageName()))));
         col.addView(perm);
-        Button dash = button("Open dashboard: agents, critiques, history", false);
-        dash.setOnClickListener(v -> startActivity(new Intent(this, DashboardActivity.class)));
-        col.addView(dash);
-        Button start = button("2. Start overlay and go back to the game", true);
+        Button start = button("2. Start overlay and go back to the game", false);
         start.setOnClickListener(v -> startOverlay());
         col.addView(start);
         Button stop = button("Stop overlay", false);
@@ -166,7 +164,6 @@ public class MainActivity extends Activity {
 
     private void save() {
         Api.prefs(this).edit()
-                .putString("url", url.getText().toString().trim())
                 .putString("army", String.valueOf(army.getSelectedItem()))
                 .putString("village", String.valueOf(village.getSelectedItem()))
                 .putString("tag", tag.getText().toString().trim())
@@ -196,10 +193,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String base = findBackend();
             try {
-                if (base == null) throw new Exception("no backend answered on " + candidates());
-                String found = base;
-                ui.post(() -> url.setText(found));
-                Api.prefs(this).edit().putString("url", base).apply();
+                if (base == null) throw new Exception("not reachable");
                 JSONObject st = Api.get(base + "/status", 8000);
                 JSONObject inp = Api.get(base + "/inputs", 8000);
                 List<String> items = new ArrayList<>();
@@ -240,12 +234,10 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** URLs to try: what you typed, the classic emulator host alias, the emulator's gateway, adb-reverse. */
+    /** The fixed backend first, then (silently) the emulator's gateway, adb-reverse and the build PC's addresses. */
     private List<String> candidates() {
         List<String> c = new ArrayList<>();
-        String typed = url.getText().toString().trim();
-        if (!typed.isEmpty()) c.add(typed.endsWith("/") ? typed.substring(0, typed.length() - 1) : typed);
-        c.add("http://10.0.2.2:8000");
+        c.add(Api.DEFAULT_URL);
         try {
             android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
             android.net.LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
