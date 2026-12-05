@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend:
-    name: Backend Syntax & Env Check (Python 3.12)
+    name: Backend checks and tests (Python 3.12)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,6 +28,12 @@ jobs:
         run: |
           python -m compileall -q app scripts
           python scripts/check_env.py
+      - name: Static check (unused imports and variables)
+        run: |
+          pip install ruff
+          ruff check --select F app scripts tests overlay.py
+      - name: Tests (no network and no API keys needed)
+        run: python -m pytest -q
 
   frontend:
     name: Frontend Lint & Build (Node 20)
