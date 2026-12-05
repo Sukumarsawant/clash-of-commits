@@ -159,7 +159,7 @@ final class Api {
         }
         b.put("rules", rules);
         if (guidesOn(c)) {  // the yellow guide marks: the player lines the village up with them
-            float[] k = CornerView.defaults();
+            float[] k = CornerView.saved(c);
             JSONArray cs = new JSONArray();
             for (int i = 0; i < 4; i++) cs.put(new JSONArray().put(k[2 * i]).put(k[2 * i + 1]));
             b.put("corners", cs);

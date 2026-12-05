@@ -173,7 +173,7 @@ public class OverlayService extends Service {
         Api.prefs(this).edit().putBoolean("guides", on).apply();
         b.setTextColor(on ? Color.rgb(250, 204, 21) : Color.WHITE);
         showGuides(on);
-        status.setText(on ? "Corner guides on: move your view so the village corners sit in the yellow marks."
+        status.setText(on ? "Corner guides on: move your view so the village corners sit in the yellow marks. Marks off? Long-press ⌖ to drag them onto your corners."
                 : "Corner guides off.");
     }
 
@@ -184,7 +184,7 @@ public class OverlayService extends Service {
             return;
         }
         if (guides != null) return;
-        guides = new GuideView(this, CornerView.defaults());
+        guides = new GuideView(this, CornerView.saved(this));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -305,7 +305,11 @@ public class OverlayService extends Service {
         close.setOnClickListener(v -> stopSelf());
         tip(rescoutBtn, "Scout the base again");
         tip(eye, "Show / hide the building markers");
-        tip(guideBtn, "Corner guides on / off: line the village corners up with the yellow marks");
+        tip(guideBtn, "Corner guides on / off. Long-press to drag the 4 marks onto your village corners (saved).");
+        guideBtn.setOnLongClickListener(v -> {
+            if (fit == null && !busy) showFit(null);   // drag the 4 corners, then LOCK CORNERS: they become the guides
+            return true;
+        });
         tip(fade, "Change the panel's transparency");
         tip(min, "Minimize to the round button");
         tip(close, "Close the overlay");
@@ -1465,9 +1469,11 @@ public class OverlayService extends Service {
         Api.prefs(this).edit().putString("corners", CornerView.encode(corners)).apply();
         try { wm.removeView(fit); } catch (Exception ignored) {}
         fit = null;
+        if (guides != null) guides.setCorners(corners);
+        else if (guidesOn()) showGuides(true);
         attackBtn.setText(attacking ? "STOP ATTACK" : "START ATTACK");
         status.setTextColor(Color.rgb(228, 228, 231));
-        status.setText("Corners locked. Tap ⌖ if you zoom or pan.");
+        status.setText("Corners saved: the yellow marks, the ghost base and the attack now use them.");
         Runnable next = afterFit;
         afterFit = null;
         if (next != null) next.run();

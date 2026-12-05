@@ -39,7 +39,14 @@ public class CornerView extends View {
 
     /** Where the village corners sit when fully zoomed out on a 16:9 screen (measured on LDPlayer 1600x900):
      *  left/right on screen, top/bottom right at the screen edge. */
-    static float[] defaults() { return new float[]{0.5f, 0.0f, 0.925f, 0.49f, 0.5f, 1.0f, 0.085f, 0.495f}; }
+    static float[] defaults() { return new float[]{0.50f, 0.10f, 0.83f, 0.48f, 0.50f, 0.90f, 0.20f, 0.50f}; }
+
+    /** The corners to use everywhere (guide marks, ghost base, attack): the ones the player fitted and locked,
+     *  else the defaults. */
+    static float[] saved(android.content.Context c) {
+        float[] k = decode(Api.prefs(c).getString("corners", ""));
+        return k != null ? k : defaults();
+    }
 
     static String encode(float[] k) {
         StringBuilder b = new StringBuilder();
