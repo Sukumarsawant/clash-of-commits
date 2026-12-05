@@ -26,6 +26,16 @@ app = FastAPI(title="CoC AI War Room")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
+
+@app.middleware("http")
+async def _hardening_headers(request, call_next):
+    """Defence in depth for every HTTP response: no MIME sniffing, no framing, no referrer leakage."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 SUBDIRS = {"bases": set(IMAGE_EXT), "layouts": {".json"}, "profiles": {".json"}, "armies": {".json"}, "villages": {".json"}}
 MAX_UPLOAD = 10 * 1024 * 1024
