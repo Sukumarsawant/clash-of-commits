@@ -505,9 +505,9 @@ public class OverlayService extends Service {
                 bubbleFallback.setVisibility(View.VISIBLE);
             }
             if (animate) {
-                bubble.animate().scaleX(1.08f).scaleY(1.08f).setDuration(180).setInterpolator(interp).start();
+                bubble.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(interp).start();
             } else {
-                bubble.setScaleX(1.08f); bubble.setScaleY(1.08f);
+                bubble.setScaleX(1f); bubble.setScaleY(1f);
             }
             panel.animate().cancel();
             panel.setVisibility(View.VISIBLE);

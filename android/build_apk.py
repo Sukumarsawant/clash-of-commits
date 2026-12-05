@@ -40,16 +40,25 @@ def run(*args: str) -> None:
 
 
 def icon(path: Path) -> None:
+    """Launcher icon = the overlay's pill: the round wizard logo on amber, with the black ring."""
     from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (192, 192), (0, 0, 0, 0))
+    S, OUT = 768, 192                       # drawn 4x and scaled down for smooth edges
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.ellipse((4, 4, 188, 188), fill=(245, 158, 11, 255))
-    d.line((55, 55, 137, 137), fill=(17, 24, 39, 255), width=16)   # crossed swords
-    d.line((137, 55, 55, 137), fill=(17, 24, 39, 255), width=16)
-    d.rectangle((40, 120, 72, 152), fill=(17, 24, 39, 255))
-    d.rectangle((120, 120, 152, 152), fill=(17, 24, 39, 255))
+    d.ellipse((0, 0, S - 1, S - 1), fill=(0, 0, 0, 255))                       # black ring
+    ring = round(S * 0.045)
+    inner = (ring, ring, S - 1 - ring, S - 1 - ring)
+    d.ellipse(inner, fill=(245, 185, 66, 255))                                 # amber disc (#F5B942)
+    wiz = Image.open(HERE / "assets" / "wizard1.png").convert("RGBA")
+    size = S - 2 * ring - round(S * 0.02)
+    wiz = wiz.resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse(inner, fill=255)                              # never draw outside the ring
+    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    layer.paste(wiz, ((S - size) // 2, (S - size) // 2), wiz)
+    img.alpha_composite(Image.composite(layer, Image.new("RGBA", (S, S), (0, 0, 0, 0)), mask))
     path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(path)
+    img.resize((OUT, OUT), Image.LANCZOS).save(path)
 
 
 def main() -> int:
