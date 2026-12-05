@@ -25,7 +25,8 @@ class Ctx:
     def say(self, agent: str, type_: str, content: str, **kw) -> None:
         self.emit(AgentEvent(agent=agent, type=type_, content=content, tokens=self.tokens(), **kw))
 
-    def ask(self, agent: str, prompt: str, system: str) -> dict | None:
+    def ask(self, agent: str, prompt: str, system: str, image: bytes | None = None,
+            mime: str = "image/jpeg") -> dict | None:
         """LLM call that never breaks the run: on failure we log and fall back to deterministic output."""
         if self.llm is None:
             return None
@@ -41,7 +42,8 @@ class Ctx:
             self.llm.on_fallback = lambda a, b, err: self.say(
                 agent, "system", f"Model {a} failed ({err[:120]}); switching to {b}")
         try:
-            out = self.llm.json(prompt, system=system)
+            out = (self.llm.json(prompt, system=system, image=image, mime=mime) if image is not None
+                   else self.llm.json(prompt, system=system))
             return out if isinstance(out, dict) else None
         except LLMError as exc:
             self.say(agent, "system", f"LLM unavailable, using deterministic result ({exc})")

@@ -8,8 +8,9 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from PIL import Image, UnidentifiedImageError
 
-from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, tactics, vision
+from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, redline, tactics, vision
 from app import village as village_mod
 from app.analysis import analyze
 from app.agents.base import Ctx
@@ -111,6 +112,16 @@ async def upload(file: UploadFile = File(...)):
     data = await file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "image larger than 10 MB")
+    try:
+        from io import BytesIO
+
+        with Image.open(BytesIO(data)) as image:
+            image.verify()
+            expected_format = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}[Path(name).suffix.lower()]
+            if image.format != expected_format:
+                raise HTTPException(400, "image contents do not match the file extension")
+    except (UnidentifiedImageError, OSError):
+        raise HTTPException(400, "uploaded file is not a valid image")
     dest = config.INPUTS_DIR / "bases" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
@@ -132,6 +143,10 @@ def player(tag: str):
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    origin = ws.headers.get("origin")
+    if origin and origin.rstrip("/") not in {item.rstrip("/") for item in config.CORS_ORIGINS}:
+        await ws.close(code=1008)
+        return
     await bus.connect(ws)
     try:
         while True:
@@ -373,21 +388,27 @@ async def attack_start(req: AttackRequest):
         except capture.CaptureError as exc:
             raise HTTPException(503, f"capture failed: {exc}")
         image = _save_capture(png)
-    screen_layout = layout  # where the base is on screen + its red zone; best read from the attack screen itself
+    # Positions: the scout screenshot's grid (same zoomed-out view, kept steady by the overlay's corner guides).
+    # Safety: the red no-deploy line read straight off the attack screenshot (fast OpenCV, no AI).
+    # A full AI re-read of the base is only done if the player sent fitted corners (slower, opt-in).
+    screen_layout = layout
+    line = None
     if image:
         shot = _input_path("bases", image).read_bytes()
-        jobs = [asyncio.to_thread(_read_attack_base, shot, image, layout.town_hall, req.corners)]
+        jobs = [asyncio.to_thread(_find_red_line, shot)]
+        if req.corners:
+            jobs.append(asyncio.to_thread(_read_attack_base, shot, image, layout.town_hall, req.corners))
         if brought is None:
             jobs.append(asyncio.to_thread(_read_army_bar, shot, notes))
-        got = await asyncio.gather(*jobs)
-        if got[0] is not None:
-            screen_layout = got[0]
-            notes.append("Positions read from the attack screen"
-                         + (" using the corners you fitted." if req.corners else "."))
-        else:
-            notes.append("Could not re-read the base on the attack screen: using the scout screenshot's positions.")
+        got = list(await asyncio.gather(*jobs))
+        line = got.pop(0)
+        if req.corners:
+            reread = got.pop(0)
+            if reread is not None:
+                screen_layout = reread
+                notes.append("Positions read from the attack screen using the corners you fitted.")
         if brought is None:
-            brought = got[1]
+            brought = got.pop(0)
     a_now = analyze(screen_layout)  # the base on the screen you attack on (grid of the fitted corners if given)
     a_now.enemy = summary.get("enemy")
 
@@ -430,9 +451,30 @@ async def attack_start(req: AttackRequest):
                 sc = sc.model_copy(update={"entry_point": entry, "funnel": funnel, "phases": phases, "spell_drops": drops})
                 sc = deploy.sync_brought(sc, brought)
         sc.deploy = deploy.build(sc, a_now)
+    if sc.entry_side not in tactics.TAPPABLE_SIDES:  # lower sides hide under the troop bar: use the weaker upper side
+        t = gamedata.tactic(sc.id) or next((x for x in gamedata.tactics() if x["path"] == sc.path), None)
+        if t:
+            side = min(tactics.TAPPABLE_SIDES, key=lambda k: a_now.sides[k]["air" if sc.path == "air" else "ground"])
+            entry, funnel, phases, drops, _ = tactics.plan_geometry(t, a_now, sc.spells, side)
+            notes.append(f"Attacking from the {side} side: the {sc.entry_side} side is hidden behind your troop bar.")
+            sc = sc.model_copy(update={"entry_side": side, "entry_point": entry, "funnel": funnel, "phases": phases,
+                                       "spell_drops": drops})
+            sc.deploy = deploy.build(sc, a_now)
+    # only what is on the troop bar: no steps for heroes left at home, the siege machine actually brought
+    sc.deploy, fixed = deploy.fit_to_brought(sc.deploy, brought)
+    notes += fixed
     # keep every troop/hero/siege drop out of the red zone of the base as seen right now
-    sc.deploy = deploy.make_safe(sc.deploy, screen_layout, a_now.core)
+    sc.deploy = deploy.make_safe(sc.deploy, screen_layout, a_now.core, sc.entry_side)
     steps = deploy.with_screen(sc.deploy, screen_layout)
+    if line:
+        moved = redline.snap_to_line(steps, line, sc.entry_side)
+        notes.append(f"Red line found on screen: {moved} drop spot(s) placed just outside it." if moved
+                     else "Red line found on screen: all drop spots are already just outside it.")
+    elif image and not req.corners:
+        for s in steps:  # no line read = no drop circles: a guessed circle can sit in the red area
+            if s.get("kind") != "spell":
+                s["u"] = s["v"] = None
+        notes.append("Red line not readable: no drop circles shown. Press START ATTACK again during the countdown.")
     plan = {"scenario": sc.name, "tactic_id": sc.id, "entry_side": sc.entry_side,
             "p1": sc.p1, "p2": sc.p2, "p3": sc.p3, "steps": steps}
     attack_id = memory.save_attack(run_id, mode, sc.id, score, brought, plan)
@@ -446,6 +488,13 @@ async def attack_start(req: AttackRequest):
             "units": units_overlay, "notes": notes, "screen_mapped": screen_layout.calibration is not None,
             # x/y are tiles of the player's fitted corners: the overlay may re-map them itself after a re-fit
             "corner_grid": bool(req.corners) and screen_layout is not layout, **plan}
+
+
+def _find_red_line(png: bytes) -> dict | None:
+    try:
+        return redline.find(png)
+    except Exception:  # OpenCV missing or an odd image: fall back to the tile-based safety rule
+        return None
 
 
 def _read_attack_base(png: bytes, name: str, th: int, corners: list[list[float]] | None = None) -> BaseLayout | None:

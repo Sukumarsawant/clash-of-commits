@@ -95,7 +95,45 @@ def check(sc: Scenario, a: Analysis, armory: Armory, rules: list[str], stats: di
         warn("unrecognised buildings ignored: " + ", ".join(a.unknown_types))
 
     issues += check_matchup(sc, a, armory)
+    issues += check_plan(sc, a)
     return issues
+
+
+# ---------- is the written plan coherent? (idea from fengfeng-zi/aicoc's critic, MIT) ----------
+THREAT_WORDS = {"InfernoTower": "inferno", "Scattershot": "scatter", "EagleArtillery": "eagle",
+                "Monolith": "monolith", "AirDefense": "air defense", "XBow": "x-bow"}
+NEAR_ENTRY = 14.0   # tiles: a key defense this close to the entry meets the first wave
+HANDLED_BY_SPELL = 5.0
+
+
+def check_plan(sc: Scenario, a: Analysis) -> list[Issue]:
+    """The plan must agree with itself and answer the threats it walks into:
+    - timed steps that name a different entry side than the plan's own;
+    - too few steps to follow;
+    - a key defense near the entry with no spell on it and no step mentioning it."""
+    out: list[Issue] = []
+    steps = " ".join(p.text.lower() for p in sc.phases)
+    wrong = [s for s in ("top-left", "top-right", "bottom-right", "bottom-left")
+             if s != sc.entry_side and (s in steps or s.replace("-", " ") in steps)
+             and re.search(rf"(from|enter|start|attack|deploy)[^.]*{s.replace('-', '[- ]')}", steps)]
+    if wrong:
+        out.append(Issue(scenario=sc.id, severity="warn",
+                         message=f"steps say to start from the {wrong[0]} but the plan enters from the {sc.entry_side}"))
+    if len(sc.phases) < 3:
+        out.append(Issue(scenario=sc.id, severity="warn", message="plan has fewer than 3 timed steps to follow"))
+    if sc.entry_point is not None:
+        for th in a.key_threats:
+            if th.type not in THREAT_WORDS or (th.type == "AirDefense" and sc.path != "air"):
+                continue
+            if math.hypot(th.x - sc.entry_point.x, th.y - sc.entry_point.y) > NEAR_ENTRY:
+                continue
+            spelled = any(math.hypot(d.x - th.x, d.y - th.y) <= HANDLED_BY_SPELL for d in sc.spell_drops)
+            if not spelled and THREAT_WORDS[th.type] not in steps:
+                lvl = f" (level {th.level})" if th.level else ""
+                out.append(Issue(scenario=sc.id, severity="warn",
+                                 message=f"{th.type}{lvl} at ({th.x:.0f},{th.y:.0f}) is near the entry but no spell "
+                                         "or step deals with it"))
+    return out
 
 
 # ---------- does the army suit THIS base? ----------

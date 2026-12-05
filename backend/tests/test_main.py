@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+from io import BytesIO
+from PIL import Image
 
 from app import main
 
@@ -8,6 +10,13 @@ BODY = {"layout_file": "anti_ground_th16.json", "attacker_file": "sample_attacke
 
 def client():
     return TestClient(main.app)
+
+
+def png_bytes():
+    image = Image.new("RGB", (8, 8), "navy")
+    data = BytesIO()
+    image.save(data, format="PNG")
+    return data.getvalue()
 
 
 def test_health_status_inputs():
@@ -67,7 +76,7 @@ def test_bad_inputs(tmp_path, monkeypatch):
     assert c.post("/run", json={"layout_file": "..%2Fx.json", "attacker_file": "a.json"}).status_code == 400
     assert c.post("/run", json={"layout_file": "anti_air_th16.json"}).status_code == 400  # no attacker
     # screenshot without a Gemini key -> clear 400, not a crash
-    r = c.post("/upload", files={"file": ("shot.png", b"\x89PNG fake", "image/png")})
+    r = c.post("/upload", files={"file": ("shot.png", png_bytes(), "image/png")})
     assert r.status_code == 200
     r = c.post("/run", json={"image_file": "shot.png", "attacker_file": "sample_attacker_th16.json"})
     assert r.status_code == 400 and "GEMINI_API_KEY" in r.json()["detail"]
@@ -77,8 +86,23 @@ def test_bad_inputs(tmp_path, monkeypatch):
 def test_upload_lands_in_inputs(tmp_path, monkeypatch):
     from app import config
     monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
-    r = client().post("/upload", files={"file": ("my base!.png", b"\x89PNG", "image/png")})
+    r = client().post("/upload", files={"file": ("my base!.png", png_bytes(), "image/png")})
     assert r.json()["name"] == "my_base_.png" and (tmp_path / "bases" / "my_base_.png").exists()
+
+
+def test_upload_rejects_invalid_and_mismatched_images():
+    c = client()
+    assert c.post("/upload", files={"file": ("fake.png", b"not an image", "image/png")}).status_code == 400
+    assert c.post("/upload", files={"file": ("fake.jpg", png_bytes(), "image/jpeg")}).status_code == 400
+
+
+def test_websocket_rejects_untrusted_origin():
+    with client() as c:
+        try:
+            with c.websocket_connect("/ws", headers={"origin": "https://attacker.example"}):
+                assert False, "untrusted WebSocket origin should be rejected"
+        except Exception:
+            pass
 
 
 def test_cancel_stops_a_running_scout_and_next_run_works(monkeypatch):

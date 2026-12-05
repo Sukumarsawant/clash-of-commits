@@ -48,7 +48,7 @@ export default function LiveRaid({ scenario, onTick }: { scenario: Scenario | nu
         <div className="font-semibold">Live raid: {scenario.name}</div>
         <div className="flex items-center gap-2 text-xs">
           <label className="flex items-center gap-1">
-            <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> voice
+            <input type="checkbox" aria-label="Enable voice callouts" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> voice
           </label>
           {t === null ? (
             <button onClick={start} className="rounded bg-red-600 px-3 py-1 font-semibold">Start attack timer</button>
@@ -59,7 +59,7 @@ export default function LiveRaid({ scenario, onTick }: { scenario: Scenario | nu
       </div>
       {t !== null && (
         <div className="mb-2 text-sm">
-          <span className="font-mono text-2xl">{Math.floor((BATTLE_SECONDS - t) / 60)}:{String((BATTLE_SECONDS - t) % 60).padStart(2, "0")}</span>
+          <span className="font-mono text-2xl" role="timer" aria-label={`${Math.floor((BATTLE_SECONDS - t) / 60)} minutes ${String((BATTLE_SECONDS - t) % 60).padStart(2, "0")} seconds remaining`}>{Math.floor((BATTLE_SECONDS - t) / 60)}:{String((BATTLE_SECONDS - t) % 60).padStart(2, "0")}</span>
           {next && <span className="ml-3 text-zinc-400">next call in {next.t - t}s</span>}
         </div>
       )}

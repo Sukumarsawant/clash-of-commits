@@ -24,11 +24,31 @@ SYSTEM = (
     "the enemy's heroes from the official API, the attacker's exact army, and candidate tactics scored by an "
     "engine. Candidates are famous presets or armies the engine composed for this base from troop_matchups "
     "(how each owned troop fares against these exact defenses). Personalise each candidate to THIS base: choose the entry side, aim each spell at a specific "
-    "building index, and write short timed steps that name the actual buildings (e.g. 'Freeze the level-8 "
-    "Inferno at (24,12)'). Keep the engine's order unless the base gives a concrete reason; never favour a "
+    "building index, and write short timed steps that name the actual buildings the way a player sees them "
+    "on screen: type, level and where (e.g. 'Freeze the level-8 Inferno Tower in the core', 'King takes the "
+    "Mortar on the right corner'). NEVER put tile coordinates or list indexes in step text: the player cannot "
+    "see them. Keep the engine's order unless the base gives a concrete reason; never favour a "
     "tactic just because it is popular. confidence_shift is in [-0.5, 0.5] (logit units) and needs a reason "
-    "in why_this_base. JSON only."
+    "in why_this_base. "
+    "If a screenshot of the base is attached, LOOK at it: walls, compartments, gaps, where the outer buildings "
+    "are (funnel material), and which side has open space. The building list lacks walls, so use the image for "
+    "pathing and funnels, but only target buildings that are in the list (by index in the target fields). "
+    "Steps must agree with the "
+    "entry side you choose, and every key defense near the entry (Inferno, Scattershot, Eagle, Monolith, Air "
+    "Defense for air) needs a spell, a hero ability or a step that deals with it. JSON only."
 )
+
+
+def _screenshot(state) -> tuple[bytes, str] | tuple[None, None]:
+    """The scouted screenshot, small (fast), for the strategist to look at the real base (walls, funnels)."""
+    img = state.get("image")
+    if not img or not img.get("bytes"):
+        return None, None
+    try:
+        from app.vision import shrink
+        return shrink(img["bytes"], 1024)
+    except Exception:
+        return None, None
 
 
 def _buildings(layout, a) -> list[dict]:
@@ -72,7 +92,7 @@ def _prompt(state, scenarios, issues, fits) -> str:
                         "p1": s.p1, "p2": s.p2, "p3": s.p3, "why": s.reasons[:6], "warnings": s.warnings}
                        for s in scenarios],
         "critic_issues": [i.model_dump() for i in issues],
-        "sides": list(SIDES),
+        "sides": list(tactics.TAPPABLE_SIDES),
         "reply_format": {"ranking": ["tactic_id best first"], "plans": [{
             "tactic_id": "...", "entry_side": "one of sides", "why_this_base": "1-2 sentences",
             "confidence_shift": 0.0,
@@ -113,7 +133,7 @@ def apply_strategy(sc, plan: dict, state) -> bool:
     t = tactics.find(sc.id, state.get("pool"))
     used = False
     side = plan.get("entry_side")
-    if side in SIDES and side != sc.entry_side and t:
+    if side in tactics.TAPPABLE_SIDES and side != sc.entry_side and t:
         sc.entry_side = side
         sc.entry_point, sc.funnel, sc.phases, sc.spell_drops, sc.warnings = tactics.plan_geometry(t, a, sc.spells, side)
         used = True
@@ -184,7 +204,9 @@ def run(state: dict, ctx) -> dict:
     strategy: dict = dict(state.get("strategy") or {})
     if rnd == 0:  # one Gemini call per scout; later rounds reuse it
         ctx.say("Tactician", "thought", f"Shortlist: {', '.join(s.name for s in scenarios)}. Personalising to this base…")
-        reply = ctx.ask("Tactician", _prompt(state, scenarios, state.get("issues", []), fits), SYSTEM)
+        shot, mime = _screenshot(state)
+        reply = ctx.ask("Tactician", _prompt(state, scenarios, state.get("issues", []), fits), SYSTEM,
+                        image=shot, mime=mime or "image/jpeg")
         if reply:
             for p in reply.get("plans") or []:
                 if isinstance(p, dict) and isinstance(p.get("tactic_id"), str):

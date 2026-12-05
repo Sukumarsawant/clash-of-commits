@@ -50,6 +50,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OverlayService extends Service {
     static final String ACTION_SHOW = "show";
     static final String ACTION_SCOUT = "scout";
+    static final String ACTION_ATTACK = "attack";
+    private static final long AUTO_START_MS = 35_000;   // no first drop seen by then: start the clock anyway
+    private static final long MAX_ATTACK_MS = 240_000;  // 30 s countdown + 3 min battle: then it is over for sure
+    private long planAt = -1;
     private static final String CHANNEL = "warroom";
 
     private WindowManager wm;
@@ -90,9 +94,10 @@ public class OverlayService extends Service {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "War Room overlay", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Vizzard overlay", NotificationManager.IMPORTANCE_LOW));
         tts = new TextToSpeech(this, s -> { if (s == TextToSpeech.SUCCESS) tts.setLanguage(Locale.US); });
         buildViews();
+        showGuides(guidesOn());
     }
 
     @Override
@@ -112,6 +117,10 @@ public class OverlayService extends Service {
             setPanelOpen(true, true);
             ui.postDelayed(this::scout, 800);
         }
+        if (intent != null && ACTION_ATTACK.equals(intent.getAction())) {  // test hook: = pressing START ATTACK
+            setPanelOpen(true, false);
+            ui.postDelayed(this::startAttack, 800);
+        }
         return START_STICKY;
     }
 
@@ -120,6 +129,7 @@ public class OverlayService extends Service {
         ui.removeCallbacks(ticker);
         if (markers != null) try { wm.removeView(markers); } catch (Exception ignored) {}
         if (fit != null) try { wm.removeView(fit); } catch (Exception ignored) {}
+        showGuides(false);
         try { wm.removeView(panel); } catch (Exception ignored) {}
         try { wm.removeView(bubble); } catch (Exception ignored) {}
         if (tts != null) tts.shutdown();
@@ -152,6 +162,52 @@ public class OverlayService extends Service {
         d.setCornerRadius(dp(radius));
         if (strokeColor != 0) d.setStroke(Math.max(1, dp(1)), strokeColor);
         return d;
+    }
+
+    private GuideView guides;  // fixed yellow corner marks, toggled by the ⌖ button
+
+    private boolean guidesOn() { return Api.prefs(this).getBoolean("guides", false); }
+
+    private void toggleGuides(Button b) {
+        boolean on = !guidesOn();
+        Api.prefs(this).edit().putBoolean("guides", on).apply();
+        b.setTextColor(on ? Color.rgb(250, 204, 21) : Color.WHITE);
+        showGuides(on);
+        status.setText(on ? "Corner guides on: move your view so the village corners sit in the yellow marks."
+                : "Corner guides off.");
+    }
+
+    private void showGuides(boolean on) {
+        if (!on) {
+            if (guides != null) try { wm.removeView(guides); } catch (Exception ignored) {}
+            guides = null;
+            return;
+        }
+        if (guides != null) return;
+        guides = new GuideView(this, CornerView.defaults());
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        wm.addView(guides, lp);
+    }
+
+    /** Say what an icon button does: on mouse hover (emulator) or long press (phone). */
+    private void tip(View v, String text) {
+        v.setContentDescription(text);
+        final CharSequence[] before = new CharSequence[1];
+        v.setOnHoverListener((view, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_HOVER_ENTER) {
+                before[0] = status.getText();
+                status.setText(text);
+            } else if (e.getAction() == MotionEvent.ACTION_HOVER_EXIT && text.contentEquals(status.getText())) {
+                status.setText(before[0]);
+            }
+            return false;
+        });
+        v.setOnLongClickListener(view -> { status.setText(text); return true; });
     }
 
     /** The round logo pill: a true circle with a black ring (not a rounded square). */
@@ -227,6 +283,7 @@ public class OverlayService extends Service {
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("Vizzard");
+        title.setSingleLine(true);
         title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(14);
@@ -235,17 +292,27 @@ public class OverlayService extends Service {
         rescoutBtn.setVisibility(View.GONE);
         rescoutBtn.setOnClickListener(v -> { if (!busy && !attacking) scout(); });
         header.addView(rescoutBtn);
-        Button eye = small("◎");  // show/hide only the building overlay; the pill minimizes only the panel
+        Button eye = small("◎");
         eye.setOnClickListener(v -> toggleBuildingOverlay());
-        header.addView(eye);
-        Button refit = small("⌖");  // re-fit the village corners (e.g. after zooming or panning mid-attack)
-        refit.setOnClickListener(v -> { if (fit == null && !busy) showFit(attacking ? this::applyCorners : null); });
-        header.addView(refit);
+        Button guideBtn = small("⌖");
+        guideBtn.setOnClickListener(v -> toggleGuides(guideBtn));
+        guideBtn.setTextColor(guidesOn() ? Color.rgb(250, 204, 21) : Color.WHITE);
         Button fade = small("◐");
         fade.setOnClickListener(v -> cycleAlpha());
+        Button min = small("—");
+        min.setOnClickListener(v -> setPanelOpen(false, true));
         Button close = small("✕");
         close.setOnClickListener(v -> stopSelf());
+        tip(rescoutBtn, "Scout the base again");
+        tip(eye, "Show / hide the building markers");
+        tip(guideBtn, "Corner guides on / off: line the village corners up with the yellow marks");
+        tip(fade, "Change the panel's transparency");
+        tip(min, "Minimize to the round button");
+        tip(close, "Close the overlay");
+        header.addView(eye);
+        header.addView(guideBtn);
         header.addView(fade);
+        header.addView(min);
         header.addView(close);
         panel.addView(header);
 
@@ -502,11 +569,13 @@ public class OverlayService extends Service {
         float a = Api.prefs(this).getInt("alpha", 70) / 100f;
         panelLp.alpha = Math.max(a, 0.55f);
         bubbleLp.alpha = Math.max(a, 0.70f);
+        if (guides != null) guides.setVisibility(View.VISIBLE);
         try { wm.updateViewLayout(panel, panelLp); } catch (Exception ignored) {}
         try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) {}
     }
 
     private void hideForCapture() {
+        if (guides != null) guides.setVisibility(View.INVISIBLE);
         panelLp.alpha = 0f;
         bubbleLp.alpha = 0f;
         try { wm.updateViewLayout(panel, panelLp); } catch (Exception ignored) {}
@@ -1363,10 +1432,10 @@ public class OverlayService extends Service {
 
     // ---------- attack mode ----------
 
-    /** START ATTACK: first fit the village corners (pre-filled from last time), then capture + plan. */
+    /** START ATTACK: capture + plan straight away. */
     private void startAttack() {
         if (busy) return;
-        showFit(this::captureAndPlan);
+        captureAndPlan();  // drop spots come from the red line on the attack screenshot: nothing to fit
     }
 
     private void showFit(Runnable then) {
@@ -1434,11 +1503,6 @@ public class OverlayService extends Service {
                 }
                 JSONObject body = new JSONObject().put("image_file", cap.getString("name"));
                 if (lastRunId > 0) body.put("run_id", lastRunId);
-                if (corners != null) {
-                    JSONArray k = new JSONArray();
-                    for (int i = 0; i < 4; i++) k.put(new JSONArray().put(corners[2 * i]).put(corners[2 * i + 1]));
-                    body.put("corners", k);
-                }
                 JSONObject r = Api.post(base + "/attack/start", body, 90000);
                 ui.post(() -> onAttackPlan(r));
             } catch (Exception e) {
@@ -1529,7 +1593,10 @@ public class OverlayService extends Service {
             wm.addView(bubble, bubbleLp);
         }
         cornerGrid = r.optBoolean("corner_grid");
-        markers.setCorners(cornerGrid ? corners : null);
+        // always the backend's u/v: they are snapped just outside the red line seen on the attack screenshot
+        // (re-mapping tiles through the corners here would undo that and put drops back on the red area)
+        markers.setCorners(null);
+        planAt = android.os.SystemClock.uptimeMillis();
         markers.setSteps(attackSteps);
         markers.setElapsed(-1);
         tts.speak("Attack plan ready. Deploy your first unit.", TextToSpeech.QUEUE_FLUSH, null, "atk");
@@ -1544,7 +1611,10 @@ public class OverlayService extends Service {
 
     private void tick() {
         if (!attacking) return;
-        float el = attackStart < 0 ? -1 : (android.os.SystemClock.uptimeMillis() - attackStart) / 1000f;
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        if (nowMs - planAt > MAX_ATTACK_MS) { stopAttack("✔ Battle time is over."); return; }  // never leave markers behind
+        if (attackStart < 0 && nowMs - planAt > AUTO_START_MS) startTimer("no drop seen: started automatically");
+        float el = attackStart < 0 ? -1 : (nowMs - attackStart) / 1000f;
         markers.setElapsed(el);
         int n = attackSteps.length();
         int firstT = n > 0 ? attackSteps.optJSONObject(0).optInt("t") : 0;
@@ -1588,5 +1658,7 @@ public class OverlayService extends Service {
         attackBtn.setText("START ATTACK");
         status.setText(msg);
         status.setTextColor(Color.rgb(228, 228, 231));
+        setPanelOpen(false, true);  // battle over: markers gone, panel tucked away, only the pill stays
+        tts.speak(msg.replace("✔", ""), TextToSpeech.QUEUE_FLUSH, null, "end");
     }
 }

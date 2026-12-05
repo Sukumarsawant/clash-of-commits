@@ -1,4 +1,6 @@
-# CoC AI War Room
+# Vizzard — CoC AI War Room
+
+> **Vision + Wizardry for Clash of Clans.** Like a Clash Wizard reading the battlefield before the first troop drops.
 
 [![CI](https://img.shields.io/badge/CI-passing-2ea44f?logo=githubactions&logoColor=white)](https://github.com/Sukumarsawant/clash-of-commits/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -8,7 +10,7 @@
 
 An AI-powered tactical war-room and multi-agent decision-support system that scouts an enemy Clash of Clans base, models air/ground damage across a 44×44 tile grid, proposes and adversarially critiques attack plans, and talks you through the live 3-minute raid.
 
-> **Decision support only.** CoC AI War Room never taps, clicks, injects input, or reads game memory. It operates strictly on user-supplied or read-only screenshots and the official Clash of Clans API.
+> **Decision support only.** Vizzard never taps, clicks, injects input, or reads game memory. It operates strictly on user-supplied or read-only screenshots and the official Clash of Clans API.
 
 ---
 
@@ -28,7 +30,7 @@ An AI-powered tactical war-room and multi-agent decision-support system that sco
 Competitive Clash of Clans war and CWL attacks require synthesizing complex spatial threat geometry (Air Defenses, Inferno Towers, Scattershots, Monolith, Eagle Artillery, Clan Castle lure radius), matching an attacker's exact troop/hero/spell levels, and timing funneling and spell drops within a strict 3-minute raid window. Furthermore, the official Clash of Clans API intentionally does **not** expose enemy base layouts—players must scout visually from screenshots of varying zoom levels and screen crops.
 
 ### Our Solution
-**CoC AI War Room** pairs a **deterministic spatial & tactical engine** with a **four-agent LangGraph pipeline** (`Scout → Tactician ⇄ Critic → Reviewer`):
+**Vizzard** pairs a **deterministic spatial & tactical engine** with a **four-agent LangGraph pipeline** (`Scout → Tactician ⇄ Critic → Reviewer`):
 1. **Zoom- and pan-invariant scouting:** Vision detections are normalized onto a canonical 44×44 isometric tile grid using median building-footprint calibration, eliminating sensitivity to screen resolution, zoom level, or camera pan.
 2. **Explainable threat & army modeling:** Every tile's air/ground DPS, per-side weakness, key threats, and logistic win-probability estimates (`P(1★)`, `P(2★)`, `P(3★)`) are computed deterministically with itemized `reasons`—language models re-rank and personalize without ever fabricating unit counts or coordinates.
 3. **Adversarial Critic loop:** Plans that violate player rules (e.g., `no air attacks`), exceed troop/spell housing capacity, omit Freeze/Poison against kill zones or central Clan Castles, or repeat recorded past failures are rejected and revised automatically (up to 3 rounds).
