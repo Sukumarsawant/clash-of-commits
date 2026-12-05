@@ -9,6 +9,13 @@ CoC AI War Room is designed as a **local-first decision-support workstation** ru
 - **Status endpoint safety:** `GET /status` returns integration booleans and configured model chains only; secret keys are never logged or returned in API responses.
 - **No game automation:** The emulator capture module (`backend/app/capture.py`) performs read-only screen capture (`adb exec-out screencap -p` or Win32 `PrintWindow`) and never sends touch, click, or memory-write commands.
 
+## Hardening in place
+
+- Every file name in a request is whitelisted by one function and covered by traversal tests.
+- SQL uses parameter placeholders only; `/status` never returns keys.
+- Backend and website send `X-Content-Type-Options`, `X-Frame-Options` and referrer policies.
+- CI audits Python dependencies with `pip-audit`. See [`docs/QUALITY.md`](docs/QUALITY.md).
+
 ## Reporting a Vulnerability
 
 If you discover a security issue (such as accidental secret exposure, path traversal in upload/input resolution, or unsafe command execution), please open a private security advisory on GitHub or contact the maintainers directly rather than posting exploit details in a public issue.

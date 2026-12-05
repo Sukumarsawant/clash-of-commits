@@ -102,7 +102,7 @@ Each agent pairs a **deterministic core** (always runs offline) with an **option
 | **AI & Vision** | Google Gemini (`google-genai`), OpenAI-compatible fallback chain, Pillow |
 | **Frontend** | Next.js 16.5 (Turbopack), React 19, TypeScript 5, Tailwind CSS 4 |
 | **Game Integration** | Official Clash of Clans REST API + local JSON reference tables |
-| **Quality & CI** | Pytest (172 offline tests), Ruff, ESLint, TypeScript compiler, GitHub Actions |
+| **Quality & CI** | Pytest (192 offline tests, 88% coverage), Ruff, pip-audit, ESLint, TypeScript compiler, GitHub Actions |
 
 ---
 
@@ -204,10 +204,11 @@ Following production repository standards, every core subsystem has automated te
 ### Running the Full Test Suite
 
 ```bash
-# Backend: all 172 automated tests, then the static check CI also runs
+# Backend: all 192 automated tests with coverage, then the static check CI also runs
 cd backend
-python -m pytest -q
-ruff check --select F app scripts tests overlay.py
+pip install -r requirements-dev.txt
+python -m pytest -q --cov
+ruff check app scripts tests overlay.py
 
 # Website: linter and production build
 cd ../frontend
@@ -219,6 +220,7 @@ npm run build
 
 | Test Suite | Tests | Scope & Verified Invariants |
 |---|---|---|
+| [`test_security_perf.py`](backend/tests/test_security_perf.py) | 20 | Path-traversal rejection on every endpoint that takes a file name, hardening headers, no secrets in `/status`, time bounds for placement, analysis and ranking |
 | [`test_village.py`](backend/tests/test_village.py) | 38 | Placement coverage and walls, storages, builders, Laboratory, upgrade queue and war timing, own-village scout and Village Finder, scroll-scan, reminders, overlay endpoints, agent sessions |
 | [`test_matchups.py`](backend/tests/test_matchups.py) | 17 | Troop fit against the base (splash, Infernos, Air Sweepers, chain lightning on packed bases), composed armies, scout critic |
 | [`test_llm_fallback.py`](backend/tests/test_llm_fallback.py) | 13 | Primary/fallback model and multi-provider failover, bad-key circuit breaking, retries, token-budget and deadline guards |
@@ -246,7 +248,7 @@ python scripts/check_emulator.py       # Probe LDPlayer ADB & Win32 window captu
 python scripts/eval_vision.py          # Measure vision precision/recall against labeled layouts
 ```
 
-Continuous Integration runs the backend syntax and environment checks, a static check for unused code, the full offline test suite, and the website's `eslint` + `next build` on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Continuous Integration runs the backend syntax and environment checks, a static check for unused code, the full offline test suite with a coverage gate, a dependency audit, and the website's `eslint` + `next build` on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
@@ -303,7 +305,7 @@ clash-of-commits/
 │   │   ├── village_finder.py# Saved snapshot of your own village and the re-scout reminder
 │   │   └── vision.py        # Zoom/pan-invariant sprite-to-tile calibration
 │   ├── scripts/             # check_env.py, check_emulator.py, eval_vision.py
-│   ├── tests/               # 172 offline unit, graph, vision and API tests
+│   ├── tests/               # 192 offline unit, graph, vision, API, security and efficiency tests
 │   ├── overlay.py           # Optional always-on-top Windows overlay
 │   └── requirements.txt
 ├── frontend/
@@ -313,7 +315,7 @@ clash-of-commits/
 │   └── public/              # Optimised images and the downloadable vizzard.apk
 ├── data/                    # Defense tables, army capacities, village costs, meta tactics JSON
 ├── inputs/                  # Sample layouts, attacker/defender profiles, armies, villages
-├── docs/                    # Reference repo & licensing review
+├── docs/                    # Engineering quality notes, reference repo & licensing review
 ├── AGENTS.md                # Multi-agent architecture & development invariants
 ├── EMULATOR.md              # LDPlayer 9 read-only scouting & test checklist
 ├── PLAN.md                  # Technical design, team split & roadmap
@@ -336,6 +338,8 @@ clash-of-commits/
 ---
 
 ## Contributing & Community
+
+How the project meets common review criteria (structure, security, efficiency, testability) is summarised in [`docs/QUALITY.md`](docs/QUALITY.md).
 
 Contributions are welcome! Please review [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`AGENTS.md`](AGENTS.md) before opening a pull request.
 

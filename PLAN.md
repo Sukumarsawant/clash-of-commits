@@ -60,7 +60,7 @@ It is a **hand-tuned logistic model**, not a trained one. The terms are: tactic 
 
 | Level | What | How |
 |---|---|---|
-| Unit (no keys) | Game data consistency, grid maths at different zooms, analysis, army fitting, scoring direction, rules, memory, API error mapping | `cd backend && python -m pytest -q` (172 tests) |
+| Unit (no keys) | Game data consistency, grid maths at different zooms, analysis, army fitting, scoring direction, rules, memory, API error mapping | `cd backend && python -m pytest -q` (192 tests) |
 | Agent team (no keys) | Full LangGraph run, rule rejection → style-aware revision, LLM critic block (FakeLLM), pause/resume, impossible rules | `tests/test_graph.py` |
 | API | `/run` streams events over `/ws`, outcome roundtrip, uploads, bad inputs, no-key screenshot error | `tests/test_main.py` |
 | Keys | Gemini + CoC actually reachable | `python scripts/check_env.py --live` |

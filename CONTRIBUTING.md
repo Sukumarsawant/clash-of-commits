@@ -39,8 +39,9 @@ All contributions must pass the full backend and frontend checks before opening 
 ```bash
 # Backend unit, agent-graph, vision, and API tests (no network or API keys required)
 cd backend
-python -m pytest -q
-pip install ruff && ruff check --select F app scripts tests overlay.py   # unused code
+pip install -r requirements-dev.txt
+python -m pytest -q --cov                     # coverage gate: 80%
+ruff check app scripts tests overlay.py       # unused code
 
 # Frontend lint & production build
 cd ../frontend
