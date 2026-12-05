@@ -212,3 +212,129 @@ def remember(image: bytes, resp: dict) -> None:
     cache = config.CACHE_DIR / "vision" / f"{hashlib.sha256(image).hexdigest()[:24]}.json"
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(_json.dumps(resp), encoding="utf-8")
+
+
+def _hud_prompt() -> str:
+    return (
+        "This is a Clash of Clans screenshot of the player's OWN home village.\n"
+        "Read the resource bar (top right): current Gold, Elixir and Dark Elixir amounts and, if shown, each "
+        "storage maximum. Read the builders counter at the top (\"free/total\", e.g. \"2/5\"). Read the Town Hall level if visible.\n"
+        "Return compact JSON only: {\"gold\": int|null, \"elixir\": int|null, \"dark_elixir\": int|null, "
+        "\"gold_cap\": int|null, \"elixir_cap\": int|null, \"dark_elixir_cap\": int|null, "
+        "\"builders_free\": int|null, \"builders_total\": int|null, \"town_hall_level\": int|null}. No other text."
+    )
+
+
+def read_village_hud(image: bytes, llm) -> dict:
+    """Resources, storage caps and builders from the home-village screen. Every value is validated:
+    anything that isn't a sane non-negative int is dropped (AGENTS.md rule 1)."""
+    small, mime = shrink(image)
+    resp = llm.json(_hud_prompt(), image=small, mime=mime, vision=True)
+    out: dict = {}
+    limits = {"gold": 10**9, "elixir": 10**9, "dark_elixir": 10**7, "gold_cap": 10**9, "elixir_cap": 10**9,
+              "dark_elixir_cap": 10**7, "builders_free": 8, "builders_total": 8, "town_hall_level": 17}
+    for k, hi in limits.items():
+        v = resp.get(k) if isinstance(resp, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= hi:
+            out[k] = int(v)
+    if out.get("builders_free", 0) > out.get("builders_total", 8):
+        out.pop("builders_free")
+    return out
+
+
+# ---------- own village: guided Defense flows (read-only; the player does every tap) ----------
+
+def _box(v) -> list[float] | None:
+    """A valid [ymin, xmin, ymax, xmax] box in 0-1000, else None."""
+    if isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in v):
+        ymin, xmin, ymax, xmax = (float(n) for n in v)
+        if 0 <= ymin < ymax <= 1000 and 0 <= xmin < xmax <= 1000:
+            return [ymin, xmin, ymax, xmax]
+    return None
+
+
+def box_center_uv(box: list[float]) -> dict:
+    return {"u": round((box[1] + box[3]) / 2000, 4), "v": round((box[0] + box[2]) / 2000, 4)}
+
+
+def _grid_prompt() -> str:
+    return (
+        "Clash of Clans home village or layout editor, isometric. Find the 4 corners of the big diamond-shaped "
+        "buildable grass grid (the 44x44 tile area, not the screen): top, right, bottom, left. Also find the "
+        "Build button (hammer icon labelled \"Build\", bottom right of the screen) that opens the list of upgrades.\n"
+        "Return compact JSON only: {\"top\": [y, x], \"right\": [y, x], \"bottom\": [y, x], \"left\": [y, x], "
+        "\"builder_button\": [ymin, xmin, ymax, xmax] or null}. Coordinates normalised to 0-1000. No other text."
+    )
+
+
+def read_grid(image: bytes, llm) -> dict:
+    """Calibration from the grid's corners (works on an empty layout-editor grid too) + the builder button."""
+    small, mime = shrink(image)
+    resp = llm.json(_grid_prompt(), image=small, mime=mime, vision=True)
+    w, h = image_size(image)
+    out: dict = {}
+    pts = {}
+    for k in ("top", "right", "bottom", "left"):
+        p = resp.get(k) if isinstance(resp, dict) else None
+        if isinstance(p, list) and len(p) == 2 and all(isinstance(n, (int, float)) for n in p) \
+                and all(0 <= n <= 1000 for n in p):
+            pts[k] = (p[1] / 1000 * w, p[0] / 1000 * h)  # (px, py)
+    if len(pts) == 4:
+        tile_w = (pts["right"][0] - pts["left"][0]) / GRID
+        tile_h = (pts["bottom"][1] - pts["top"][1]) / GRID
+        if tile_w > 2 and tile_h > 1 and 0.4 < tile_h / tile_w < 1.0:
+            out["calibration"] = Calibration(image_w=w, image_h=h, origin_x=pts["top"][0], origin_y=pts["top"][1],
+                                             tile_w=tile_w, tile_h=tile_h)
+    b = _box(resp.get("builder_button")) if isinstance(resp, dict) else None
+    if b:
+        out["builder_button"] = box_center_uv(b)
+    return out
+
+
+def _upgrade_list_prompt() -> str:
+    return (
+        "Clash of Clans: the Builders menu is open (the list of upgrades available, with costs and times). "
+        "Read every row that is visible.\n"
+        "Return compact JSON only: {\"rows\": [{\"name\": str, \"level\": int|null (the level it upgrades TO), "
+        "\"cost\": int|null, \"resource\": \"gold\"|\"elixir\"|\"dark_elixir\"|null, \"hours\": number|null "
+        "(upgrade duration in hours), \"box\": [ymin, xmin, ymax, xmax]}]}. Coordinates normalised to 0-1000. "
+        "No other text."
+    )
+
+
+def read_upgrade_list(image: bytes, llm) -> list[dict]:
+    small, mime = shrink(image)
+    resp = llm.json(_upgrade_list_prompt(), image=small, mime=mime, vision=True)
+    rows = resp.get("rows") if isinstance(resp, dict) else None
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not _box(r.get("box")):
+            continue
+        num = lambda k, hi: r[k] if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool) \
+            and 0 < r[k] <= hi else None  # noqa: E731
+        out.append({"name": r["name"][:40], "level": int(num("level", 200)) if num("level", 200) else None,
+                    "cost": int(num("cost", 10**9)) if num("cost", 10**9) else None,
+                    "resource": r.get("resource") if r.get("resource") in ("gold", "elixir", "dark_elixir") else None,
+                    "hours": float(num("hours", 24 * 30)) if num("hours", 24 * 30) else None,
+                    "box": _box(r["box"])})
+    return out[:30]
+
+
+def _tray_prompt() -> str:
+    return (
+        "Clash of Clans layout editor: buildings not yet placed sit in a tray/bar at the bottom of the screen "
+        "(like the troop bar in an attack). Read every tray item.\n"
+        "Return compact JSON only: {\"items\": [{\"name\": str, \"count\": int|null, \"box\": [ymin, xmin, ymax, xmax]}]}."
+        " Coordinates normalised to 0-1000. No other text."
+    )
+
+
+def read_tray(image: bytes, llm) -> list[dict]:
+    small, mime = shrink(image)
+    resp = llm.json(_tray_prompt(), image=small, mime=mime, vision=True)
+    items = resp.get("items") if isinstance(resp, dict) else None
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and isinstance(it.get("name"), str) and _box(it.get("box")):
+            out.append({"name": it["name"][:40], "box": _box(it["box"])})
+    return out[:60]

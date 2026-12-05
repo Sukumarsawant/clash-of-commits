@@ -287,6 +287,7 @@ class ScoutRequest(BaseModel):
     """Overlay 'Start scouting': capture the emulator (or use image_file) and plan the attack."""
     image_file: str | None = None
     capture_source: str | None = None   # auto | adb | window
+    background: bool = False            # True: return {"job"} at once, poll GET /jobs/{job} (overlays)
     attacker_tag: str | None = None
     attacker_file: str | None = None
     custom_army_file: str | None = None
@@ -303,18 +304,137 @@ class OutcomeRequest(BaseModel):
     notes: str = ""
 
 
-# ---------- village mode (next phase) ----------
+# ---------- village mode: the Defense section ----------
 
-class UpgradeItem(BaseModel):
-    what: str
-    builder: int | None = None
-    start: str | None = None
-    end: str | None = None
+Resource = Literal["gold", "elixir", "dark_elixir"]
+Category = Literal["defense", "army", "resource", "townhall", "hero"]
 
 
-class Plan(BaseModel):
-    mode: Mode = "village"
-    summary: str = ""
-    items: list[UpgradeItem] = Field(default_factory=list)
-    approved: bool = False
-    issues: list[str] = Field(default_factory=list)
+class VillageBuilding(BaseModel):
+    type: str                       # canonical type, e.g. "InfernoTower", "ArmyCamp"
+    level: int = Field(default=1, ge=0)
+    x: float | None = None          # current position (optional): used to grade today's coverage
+    y: float | None = None
+    upgrading_until: str | None = None  # ISO time if this building is being upgraded now
+
+
+class Builder(BaseModel):
+    id: int
+    busy_until: str | None = None   # ISO time; None = free now
+    task: str | None = None
+
+
+class WarSchedule(BaseModel):
+    type: Literal["none", "regular", "CWL"] = "none"
+    prep_start: str | None = None
+    battle_start: str | None = None  # the "attacking period" starts here
+    battle_end: str | None = None
+
+
+class Village(BaseModel):
+    """A player's home village. The official API has no buildings or resources, so this comes from
+    a village JSON (inputs/villages) the player fills in; heroes/troops/TH can be refreshed from the API."""
+    name: str = ""
+    tag: str | None = None
+    town_hall: int = Field(ge=1, le=17)
+    buildings: list[VillageBuilding] = Field(default_factory=list)
+    resources: dict[str, int] = Field(default_factory=dict)     # gold / elixir / dark_elixir
+    storage_cap: dict[str, int] = Field(default_factory=dict)   # optional override of the TH default
+    builders: list[Builder] = Field(default_factory=list)
+    heroes: list[dict] = Field(default_factory=list)            # {name, level, maxLevel, upgrading_until?}
+    troops: list[dict] = Field(default_factory=list)
+    war: WarSchedule = Field(default_factory=WarSchedule)
+    rules: list[str] = Field(default_factory=list)
+
+
+class ResourceStatus(BaseModel):
+    resource: Resource
+    amount: int
+    cap: int
+    fill: float                     # amount / cap
+    status: Literal["low", "ok", "near_full", "full"]
+    note: str = ""
+
+
+class BuilderStatus(BaseModel):
+    id: int
+    busy: bool
+    free_at: str                    # ISO time
+    task: str | None = None
+
+
+class UpgradeStep(BaseModel):
+    order: int
+    id: str                         # "InfernoTower#2" - stable id, used by the LLM and the Chief Reviewer
+    building: str
+    category: Category
+    new_building: bool = False      # build a missing one (level 0 -> 1)
+    from_level: int
+    to_level: int
+    resource: Resource
+    cost: int
+    hours: float
+    builder: int
+    start: str
+    end: str
+    affordable_now: bool
+    score: float
+    reasons: list[str] = Field(default_factory=list)
+    war_impact: Literal["none", "ready_for_war", "old_level_in_war", "hero_unavailable", "lab_blocked",
+                        "home_defense_offline", "training_slowed"] = "none"
+    war_note: str = ""
+
+
+class PlacedBuilding(BaseModel):
+    type: str
+    x: float
+    y: float
+    footprint: int
+    category: str
+    level: int | None = None
+    ring: Literal["core", "inner", "outer", "edge"] = "outer"
+    why: str = ""
+
+
+class Coverage(BaseModel):
+    tiles: int                      # base tiles that must be covered
+    air_pct: float
+    ground_pct: float
+    uncovered_air: list[Point] = Field(default_factory=list)
+    uncovered_ground: list[Point] = Field(default_factory=list)
+    buildings: int = 0              # buildings in the plan (walls excluded)
+    buildings_protected_pct: float = 0.0   # reached by >=1 air and >=2 ground defenses
+    weak_buildings: list[str] = Field(default_factory=list)
+    air_grid: list[list[int]] = Field(default_factory=list)     # how many defenses reach each tile
+    ground_grid: list[list[int]] = Field(default_factory=list)
+
+
+class VillagePlan(BaseModel):
+    town_hall: int
+    resources: list[ResourceStatus] = Field(default_factory=list)
+    builders: list[BuilderStatus] = Field(default_factory=list)
+    free_builders: int = 0
+    war: WarSchedule = Field(default_factory=WarSchedule)
+    weights: dict[str, float] = Field(default_factory=dict)      # category priority for THIS player
+    weight_reasons: list[str] = Field(default_factory=list)
+    sequence: list[UpgradeStep] = Field(default_factory=list)
+    placement: list[PlacedBuilding] = Field(default_factory=list)
+    coverage: Coverage | None = None
+    current_coverage: Coverage | None = None
+    issues: list[Issue] = Field(default_factory=list)
+    briefing: str = ""
+
+
+class VillageRequest(BaseModel):
+    village_file: str | None = None
+    village: Village | None = None
+    player_tag: str | None = None   # refresh TH/heroes/troops and the war schedule from the API
+    rules: list[str] = Field(default_factory=list)
+    now: str | None = None          # ISO time to plan from (tests); default: current time
+
+
+class VillageScoutRequest(VillageRequest):
+    """Overlay 'Defense plan': capture the player's own village (or use image_file), read it, plan."""
+    image_file: str | None = None
+    capture_source: str | None = None   # auto | adb | window
+    background: bool = False            # True: return {"job"} at once, poll GET /jobs/{job} (overlays)

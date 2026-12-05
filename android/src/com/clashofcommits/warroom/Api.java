@@ -144,6 +144,23 @@ final class Api {
         return b;
     }
 
+    /** Request body for /village/scout (DEFENSE PLAN): your tag (heroes + war schedule from the API),
+     *  the village file picked in settings (levels, builders' timers), and your rules. */
+    static JSONObject villageBody(Context c) throws Exception {
+        SharedPreferences p = prefs(c);
+        JSONObject b = new JSONObject();
+        String tag = p.getString("tag", "").trim();
+        if (!tag.isEmpty()) b.put("player_tag", tag);
+        String village = p.getString("village", "").trim();
+        if (!village.isEmpty() && !village.startsWith("(")) b.put("village_file", village);
+        JSONArray rules = new JSONArray();
+        for (String r : p.getString("rules", "").split(",")) {
+            if (!r.trim().isEmpty()) rules.put(r.trim());
+        }
+        b.put("rules", rules);
+        return b;
+    }
+
     static String pct(double v) {
         return Math.round(v * 100) + "%";
     }

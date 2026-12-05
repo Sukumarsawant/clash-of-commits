@@ -138,3 +138,48 @@ def test_attack_on_a_screen_without_an_army_is_a_clear_error(scouted):
     c, _, _ = scouted
     r = c.post("/attack/start", json={"brought": {"troops": {}, "spells": {}, "heroes": []}})
     assert r.status_code == 422 and "attack screen" in r.json()["detail"]
+
+
+def test_attack_syncs_brought_siege_and_spells_with_clean_notes(scouted):
+    c, scout, _ = scouted
+    plan = scout["scenarios"][0]
+    brought = {
+        "troops": plan["army"],
+        "spells": {"Healing Spell": 4, "Freeze Spell": 2, "Poison Spell": 1},
+        "heroes": plan["heroes"],
+        "siege": "Siege Barracks",
+    }
+    r = c.post("/attack/start", json={"brought": brought})
+    assert r.status_code == 200, r.text
+    steps = r.json()["steps"]
+    sieges = [s["unit"] for s in steps if s["kind"] == "siege"]
+    assert sieges == ["Siege Barracks"]
+    spell_counts: dict[str, int] = {}
+    for s in steps:
+        if s["kind"] == "spell":
+            spell_counts[s["unit"]] = spell_counts.get(s["unit"], 0) + s["count"]
+        assert "on right beside" not in s["note"]
+        assert "on about " not in s["note"]
+    assert spell_counts == {"Healing Spell": 4, "Freeze Spell": 2, "Poison Spell": 1}
+
+
+def test_noisy_backend_unit_names_split_and_format_to_clashking():
+    got = deploy.classify([
+        {"name": "38× hog_rider (lvl 13)"},
+        {"name": "9x Wizard, 9x Wall Breakers"},
+        {"name": "2x Freeze + 1x Poison"},
+        {"name": "Heal"},
+        {"name": "Queen"},
+        {"name": "sb"},
+    ])
+    assert got["troops"] == {"Hog Rider": 38, "Wizard": 9, "Wall Breaker": 9}
+    assert got["spells"] == {"Freeze Spell": 2, "Poison Spell": 1, "Healing Spell": 1}
+    assert got["heroes"] == ["Archer Queen"]
+    assert got["siege"] == "Siege Barracks"
+
+    formatted = deploy.format_army_for_overlay(got["troops"], got["spells"], got["heroes"], got["siege"])
+    assert formatted["troops"][0]["slug"] == "hog_rider"
+    assert formatted["troops"][0]["image_url"] == "https://assets.clashk.ing/troops/hog_rider/icon.webp"
+    assert formatted["spells"][0]["image_url"] == "https://assets.clashk.ing/spells/freeze_spell.webp"
+    assert formatted["heroes"][0]["image_url"] == "https://assets.clashk.ing/heroes/archer_queen/icon.webp"
+    assert formatted["siege"][0]["image_url"] == "https://assets.clashk.ing/troops/siege_barracks/icon.webp"

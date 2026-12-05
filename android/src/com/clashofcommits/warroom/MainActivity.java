@@ -27,7 +27,9 @@ import java.util.List;
 /** Setup screen: backend address, your army, rules, opacity; then start the overlay and go back to the game. */
 public class MainActivity extends Activity {
     private EditText url, tag, enemy, rules;
-    private Spinner army;
+    static final String NO_VILLAGE = "(read from screen only)";
+    private Spinner army, village;
+    private final List<String> villages = new ArrayList<>();
     private TextView status, opacityLabel;
     private SeekBar opacity;
     private final List<String> armies = new ArrayList<>();
@@ -65,6 +67,11 @@ public class MainActivity extends Activity {
         col.addView(label("Enemy player tag (optional: TH + heroes)"));
         enemy = edit(p.getString("enemy", ""));
         col.addView(enemy);
+        col.addView(label("Your village for DEFENSE PLAN (levels + builder timers; with an AI key the screen is read too)"));
+        village = new Spinner(this);
+        villages.add(p.getString("village", NO_VILLAGE));
+        village.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, villages));
+        col.addView(village);
         col.addView(label("Rules, comma separated (e.g. no air attacks, avoid lalo)"));
         rules = edit(p.getString("rules", ""));
         col.addView(rules);
@@ -135,6 +142,7 @@ public class MainActivity extends Activity {
         Api.prefs(this).edit()
                 .putString("url", url.getText().toString().trim())
                 .putString("army", String.valueOf(army.getSelectedItem()))
+                .putString("village", String.valueOf(village.getSelectedItem()))
                 .putString("tag", tag.getText().toString().trim())
                 .putString("enemy", enemy.getText().toString().trim())
                 .putString("rules", rules.getText().toString().trim())
@@ -173,6 +181,10 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < profiles.length(); i++) items.add("profile: " + profiles.getString(i));
                 JSONArray arm = inp.getJSONArray("armies");
                 for (int i = 0; i < arm.length(); i++) items.add("army: " + arm.getString(i));
+                List<String> vItems = new ArrayList<>();
+                vItems.add(NO_VILLAGE);
+                JSONArray vil = inp.optJSONArray("villages");
+                for (int i = 0; vil != null && i < vil.length(); i++) vItems.add(vil.getString(i));
                 String msg = "Connected. Gemini " + (st.optBoolean("gemini") ? "on (" + st.optString("gemini_model") + ")" : "OFF")
                         + " · CoC API " + (st.optBoolean("coc_api") ? "on" : "off");
                 ui.post(() -> {
@@ -182,6 +194,12 @@ public class MainActivity extends Activity {
                     ((ArrayAdapter<?>) army.getAdapter()).notifyDataSetChanged();
                     int idx = items.indexOf(keep);
                     if (idx >= 0) army.setSelection(idx);
+                    String keepV = String.valueOf(village.getSelectedItem());
+                    villages.clear();
+                    villages.addAll(vItems);
+                    ((ArrayAdapter<?>) village.getAdapter()).notifyDataSetChanged();
+                    int vi = vItems.indexOf(keepV);
+                    if (vi >= 0) village.setSelection(vi);
                     status.setText(msg + (Settings.canDrawOverlays(this) ? "" : "\nOverlay permission not granted yet (button 1)."));
                     status.setTextColor(Color.rgb(34, 197, 94));
                 });

@@ -2,22 +2,443 @@
   "synthetic": true,
   "tag": "#SAMPLE01",
   "name": "Sample Village 1",
-  "townHallLevel": 16,
+  "town_hall": 16,
+  "resources": {
+    "gold": 16900000,
+    "elixir": 9200000,
+    "dark_elixir": 210000
+  },
   "builders": [
-    {"id": 1, "busy_until": "2026-12-04T15:00:00Z", "task": "Archer Tower 21"},
-    {"id": 2, "busy_until": "2026-12-04T15:30:00Z", "task": "Cannon 22"},
-    {"id": 3, "busy_until": null, "task": null}
+    {
+      "id": 1,
+      "busy_until": "2026-12-04T15:00:00Z",
+      "task": "Archer Tower 21"
+    },
+    {
+      "id": 2,
+      "busy_until": "2026-12-04T15:30:00Z",
+      "task": "Cannon 22"
+    },
+    {
+      "id": 3,
+      "busy_until": null,
+      "task": null
+    }
   ],
-  "laboratory": {"busy_until": null, "task": null},
+  "war": {
+    "type": "CWL",
+    "prep_start": "2026-12-06T08:00:00Z",
+    "battle_start": "2026-12-07T08:00:00Z"
+  },
+  "rules": [
+    "no hero upgrades during CWL"
+  ],
   "heroes": [
-    {"name": "Barbarian King", "level": 85, "maxLevel": 90},
-    {"name": "Archer Queen", "level": 88, "maxLevel": 90},
-    {"name": "Grand Warden", "level": 62, "maxLevel": 65}
+    {
+      "name": "Barbarian King",
+      "level": 85,
+      "maxLevel": 90
+    },
+    {
+      "name": "Archer Queen",
+      "level": 88,
+      "maxLevel": 90
+    },
+    {
+      "name": "Grand Warden",
+      "level": 62,
+      "maxLevel": 65
+    }
   ],
   "troops": [
-    {"name": "Dragon", "level": 9, "maxLevel": 10},
-    {"name": "Valkyrie", "level": 10, "maxLevel": 11}
+    {
+      "name": "Dragon",
+      "level": 9,
+      "maxLevel": 10
+    },
+    {
+      "name": "Valkyrie",
+      "level": 10,
+      "maxLevel": 11
+    }
   ],
-  "war_schedule": {"next_war_start": "2026-12-07T08:00:00Z", "type": "CWL"},
-  "rules": ["no hero upgrades during CWL"]
+  "laboratory": {
+    "busy_until": null,
+    "task": null
+  },
+  "buildings": [
+    {
+      "type": "TownHall",
+      "level": 16
+    },
+    {
+      "type": "ClanCastle",
+      "level": 11
+    },
+    {
+      "type": "Cannon",
+      "level": 21
+    },
+    {
+      "type": "Cannon",
+      "level": 19
+    },
+    {
+      "type": "Cannon",
+      "level": 21
+    },
+    {
+      "type": "Cannon",
+      "level": 18
+    },
+    {
+      "type": "Cannon",
+      "level": 18
+    },
+    {
+      "type": "Cannon",
+      "level": 18
+    },
+    {
+      "type": "Cannon",
+      "level": 18
+    },
+    {
+      "type": "RicochetCannon",
+      "level": 1
+    },
+    {
+      "type": "RicochetCannon",
+      "level": 2
+    },
+    {
+      "type": "ArcherTower",
+      "level": 18,
+      "upgrading_until": "2026-12-08T15:00:00Z"
+    },
+    {
+      "type": "ArcherTower",
+      "level": 21
+    },
+    {
+      "type": "ArcherTower",
+      "level": 18
+    },
+    {
+      "type": "ArcherTower",
+      "level": 18
+    },
+    {
+      "type": "ArcherTower",
+      "level": 21
+    },
+    {
+      "type": "ArcherTower",
+      "level": 18
+    },
+    {
+      "type": "ArcherTower",
+      "level": 19
+    },
+    {
+      "type": "ArcherTower",
+      "level": 20
+    },
+    {
+      "type": "MultiArcherTower",
+      "level": 2
+    },
+    {
+      "type": "MultiArcherTower",
+      "level": 1
+    },
+    {
+      "type": "Mortar",
+      "level": 16
+    },
+    {
+      "type": "Mortar",
+      "level": 16
+    },
+    {
+      "type": "Mortar",
+      "level": 16
+    },
+    {
+      "type": "Mortar",
+      "level": 16
+    },
+    {
+      "type": "AirDefense",
+      "level": 11
+    },
+    {
+      "type": "AirDefense",
+      "level": 13
+    },
+    {
+      "type": "AirDefense",
+      "level": 11
+    },
+    {
+      "type": "AirDefense",
+      "level": 14
+    },
+    {
+      "type": "WizardTower",
+      "level": 15
+    },
+    {
+      "type": "WizardTower",
+      "level": 13
+    },
+    {
+      "type": "WizardTower",
+      "level": 13
+    },
+    {
+      "type": "WizardTower",
+      "level": 15
+    },
+    {
+      "type": "WizardTower",
+      "level": 14
+    },
+    {
+      "type": "AirSweeper",
+      "level": 6
+    },
+    {
+      "type": "AirSweeper",
+      "level": 6
+    },
+    {
+      "type": "HiddenTesla",
+      "level": 12
+    },
+    {
+      "type": "HiddenTesla",
+      "level": 13
+    },
+    {
+      "type": "HiddenTesla",
+      "level": 15
+    },
+    {
+      "type": "HiddenTesla",
+      "level": 12
+    },
+    {
+      "type": "HiddenTesla",
+      "level": 15
+    },
+    {
+      "type": "BombTower",
+      "level": 10
+    },
+    {
+      "type": "BombTower",
+      "level": 9
+    },
+    {
+      "type": "XBow",
+      "level": 11
+    },
+    {
+      "type": "XBow",
+      "level": 9
+    },
+    {
+      "type": "XBow",
+      "level": 8
+    },
+    {
+      "type": "XBow",
+      "level": 10
+    },
+    {
+      "type": "InfernoTower",
+      "level": 8
+    },
+    {
+      "type": "InfernoTower",
+      "level": 8
+    },
+    {
+      "type": "InfernoTower",
+      "level": 7
+    },
+    {
+      "type": "EagleArtillery",
+      "level": 4
+    },
+    {
+      "type": "Scattershot",
+      "level": 5
+    },
+    {
+      "type": "Scattershot",
+      "level": 2
+    },
+    {
+      "type": "Monolith",
+      "level": 2
+    },
+    {
+      "type": "SpellTower",
+      "level": 1
+    },
+    {
+      "type": "ArmyCamp",
+      "level": 11
+    },
+    {
+      "type": "ArmyCamp",
+      "level": 12
+    },
+    {
+      "type": "ArmyCamp",
+      "level": 11
+    },
+    {
+      "type": "ArmyCamp",
+      "level": 11
+    },
+    {
+      "type": "Barracks",
+      "level": 19
+    },
+    {
+      "type": "DarkBarracks",
+      "level": 11
+    },
+    {
+      "type": "Laboratory",
+      "level": 14
+    },
+    {
+      "type": "SpellFactory",
+      "level": 8
+    },
+    {
+      "type": "DarkSpellFactory",
+      "level": 5
+    },
+    {
+      "type": "Workshop",
+      "level": 7
+    },
+    {
+      "type": "PetHouse",
+      "level": 9
+    },
+    {
+      "type": "Blacksmith",
+      "level": 9
+    },
+    {
+      "type": "GoldMine",
+      "level": 15
+    },
+    {
+      "type": "GoldMine",
+      "level": 16
+    },
+    {
+      "type": "GoldMine",
+      "level": 15
+    },
+    {
+      "type": "GoldMine",
+      "level": 14
+    },
+    {
+      "type": "GoldMine",
+      "level": 14
+    },
+    {
+      "type": "GoldMine",
+      "level": 14
+    },
+    {
+      "type": "GoldMine",
+      "level": 14
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 15
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 14
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 16
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 16
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 14
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 16
+    },
+    {
+      "type": "ElixirCollector",
+      "level": 16
+    },
+    {
+      "type": "DarkElixirDrill",
+      "level": 10
+    },
+    {
+      "type": "DarkElixirDrill",
+      "level": 8
+    },
+    {
+      "type": "DarkElixirDrill",
+      "level": 8
+    },
+    {
+      "type": "GoldStorage",
+      "level": 18
+    },
+    {
+      "type": "GoldStorage",
+      "level": 17
+    },
+    {
+      "type": "GoldStorage",
+      "level": 16
+    },
+    {
+      "type": "GoldStorage",
+      "level": 17
+    },
+    {
+      "type": "ElixirStorage",
+      "level": 16
+    },
+    {
+      "type": "ElixirStorage",
+      "level": 17
+    },
+    {
+      "type": "ElixirStorage",
+      "level": 17
+    },
+    {
+      "type": "ElixirStorage",
+      "level": 17
+    },
+    {
+      "type": "DarkElixirStorage",
+      "level": 10
+    }
+  ]
 }

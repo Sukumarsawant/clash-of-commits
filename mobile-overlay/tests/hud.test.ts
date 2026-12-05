@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { MOCK_SCENARIOS } from '../src/data/mockScenarios.ts';
+import { cleanClashName, getClashAssetUrl, splitNoisyUnits } from '../src/data/clashAssets.ts';
 import {
   DEFAULT_HUD_SETTINGS,
   SETTINGS_STORAGE_KEY,
@@ -40,6 +41,12 @@ test('mock scenarios provide complete valid Clash of Clans tactical data', () =>
     assert.ok(s.detectedBuildings.length > 0);
     assert.ok(s.targetPriorities.length > 0);
     assert.ok(s.attackSteps.length > 0);
+    assert.ok(s.starChances.oneStar >= s.starChances.twoStar);
+    assert.ok(s.starChances.twoStar >= s.starChances.threeStar);
+    assert.ok(s.recommendedUnits.troops.length > 0);
+    for (const step of s.attackSteps) {
+      assert.equal(step.instruction.includes('on right beside'), false);
+    }
     for (const b of s.detectedBuildings) {
       assert.ok(b.x_pct >= 0 && b.x_pct <= 100);
       assert.ok(b.y_pct >= 0 && b.y_pct <= 100);
@@ -171,4 +178,34 @@ test('Android overlay manifest and Kotlin bridge preserve required permissions a
   assert.match(pluginKt, /fun getOverlayStatus/);
   assert.match(pluginKt, /fun getDeviceStatus/);
   assert.match(pluginKt, /fun resetPosition/);
+});
+
+test('ClashKing asset URL helper normalizes troops, spells, heroes, and siege machines', () => {
+  assert.equal(cleanClashName('P.E.K.K.A'), 'pekka');
+  assert.equal(
+    getClashAssetUrl('Hog Rider', 'troop'),
+    'https://assets.clashk.ing/troops/hog_rider/icon.webp',
+  );
+  assert.equal(
+    getClashAssetUrl('Freeze Spell', 'spell'),
+    'https://assets.clashk.ing/spells/freeze_spell.webp',
+  );
+  assert.equal(
+    getClashAssetUrl('Archer Queen', 'hero'),
+    'https://assets.clashk.ing/heroes/archer_queen/icon.webp',
+  );
+  assert.equal(
+    getClashAssetUrl('Siege Barracks', 'siege'),
+    'https://assets.clashk.ing/troops/siege_barracks/icon.webp',
+  );
+  assert.equal(
+    getClashAssetUrl('38× hog_rider (lvl 13)', 'troop'),
+    'https://assets.clashk.ing/troops/hog_rider/icon.webp',
+  );
+  const split = splitNoisyUnits('38x Hog Riders, 9x Wizard', 'troop');
+  assert.equal(split.length, 2);
+  assert.equal(split[0].count, 'x38');
+  assert.equal(split[0].imageUrl, 'https://assets.clashk.ing/troops/hog_rider/icon.webp');
+  assert.equal(split[1].count, 'x9');
+  assert.equal(split[1].imageUrl, 'https://assets.clashk.ing/troops/wizard/icon.webp');
 });
