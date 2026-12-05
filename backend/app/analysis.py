@@ -194,7 +194,15 @@ def base_features(layout: BaseLayout, strength: dict[str, float], core: Point) -
     s = lambda t: strength.get(t, 0.0)  # noqa: E731
     ads = [d for d in layout.defenses if d.type == "AirDefense"]
     pairs = [math.hypot(a.x - b.x, a.y - b.y) for i, a in enumerate(ads) for b in ads[i + 1:]]
+    # how tightly buildings are packed: the average number of other buildings within chain-lightning reach (4.5 tiles).
+    # Only meaningful when most of the base was read (a partial reading would look sparse), else 0 = unknown.
+    cluster = 0.0
+    if len(layout.defenses) >= 40:
+        near = [sum(1 for o in layout.defenses if o is not d and math.hypot(d.x - o.x, d.y - o.y) <= 4.5)
+                for d in layout.defenses]
+        cluster = _clamp((sum(near) / len(near) - 1.5) / 1.5)   # ~1.5 neighbours = typical, 3+ = tightly packed
     return {
+        "cluster": cluster,
         "compact": _clamp((0.75 - spread) / 0.25),
         "splash_ground": _clamp((s("BombTower") + 0.5 * s("WizardTower") + 0.3 * s("Mortar") - 4) / 3),
         "splash_air": _clamp((0.5 * s("WizardTower") + s("Scattershot") + 0.7 * s("AirSweeper") - 3.5) / 2.5),

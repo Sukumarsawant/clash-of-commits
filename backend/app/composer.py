@@ -131,7 +131,15 @@ def troop_fits(a: Analysis, armory: Armory) -> dict[str, TroopFit]:
                 fit += term
                 why.append(f"{term:+.2f} {text}")
         if "chain" in tags:
-            add(0.5 * compact, "chain damage on a " + ("compact" if compact > 0 else "spread-out") + " base")
+            # chain lightning jumps to several buildings: great on a packed base, only slightly less useful on a
+            # spread-out one (it still hits at least one target as hard as any dragon)
+            dense = max(compact, f.get("cluster", 0.0))
+            add(0.55 * dense if dense > 0 else 0.1 * dense,
+                "chain lightning hits several buildings at once on a " + ("tightly packed" if dense > 0 else "spread-out")
+                + " base")
+            ad_spread = f.get("ad_spread", 0.0)
+            if ad_spread < 0:   # bunched Air Defenses: one chain reaches several of them
+                add(0.25 * -ad_spread, "bunched Air Defenses: the chain hits several at once")
         if "splash" in tags and not flying:
             add(0.3 * compact, "splash damage on a " + ("compact" if compact > 0 else "spread-out") + " base")
         if "wall_ignore" in tags and not flying:

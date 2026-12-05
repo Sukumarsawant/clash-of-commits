@@ -238,3 +238,45 @@ def test_no_rescout_without_key_or_for_trusted_layouts():
     assert final["analysis"].scout_report.trusted_source
     matchups = next(e for e in events if e.agent == "Tactician" and e.data and "matchups" in e.data)
     assert "Composed for this base" in matchups.content
+
+
+# ---------- Electro Dragons: chain lightning is judged on how the base is packed ----------
+
+def _packed_th16():
+    """A full, tightly packed TH16 (our own ideal placement): lots of buildings within chain-lightning reach."""
+    from app import village as vg
+    from app.schemas import Village
+    placed, _ = vg.place(Village(town_hall=16))
+    return BaseLayout(name="packed", town_hall=16,
+                      defenses=[Defense(type=p.type, x=p.x, y=p.y, level=None) for p in placed if p.type != "Wall"])
+
+
+def test_cluster_feature_reads_how_tightly_buildings_are_packed():
+    packed = analyze(_packed_th16())
+    assert packed.features["cluster"] > 0.3
+    assert analyze(layout("anti_air_th16")).features["cluster"] == 0.0   # a partial reading is "unknown", not "sparse"
+
+
+def test_electro_dragon_gains_on_packed_bases_and_when_air_defenses_are_bunched():
+    arm = attacker()
+    packed = composer.troop_fits(analyze(_packed_th16()), arm)
+    assert any("tightly packed" in w for w in packed["Electro Dragon"].why)
+    # relative to the other big fliers it does better on a packed base than on a spread-out one
+    sparse = composer.troop_fits(analyze(layout("anti_air_th16")), arm)
+    gap_packed = packed["Electro Dragon"].base_fit - packed["Dragon"].base_fit
+    gap_sparse = sparse["Electro Dragon"].base_fit - sparse["Dragon"].base_fit
+    assert gap_packed > gap_sparse
+    # bunched Air Defenses: one chain hits several of them; and it then beats Dragons and Balloons
+    ag = composer.troop_fits(analyze(layout("anti_ground_th16")), arm)
+    assert any("bunched Air Defenses" in w for w in ag["Electro Dragon"].why)
+    assert ag["Electro Dragon"].base_fit > ag["Dragon"].base_fit and ag["Electro Dragon"].base_fit >= ag["Balloon"].base_fit
+
+
+def test_electro_dragons_are_not_forced_everywhere():
+    arm = attacker()
+    aa = composer.troop_fits(analyze(layout("anti_air_th16")), arm)
+    assert aa["Electro Dragon"].base_fit < aa["Lava Hound"].base_fit < 1.0     # on an anti-air base other plans still lead
+    assert not any("chain" in w for w in aa["Electro Dragon"].why)               # no penalty just for a spread-out base
+    mixes = [t for t in composer.compose(analyze(layout("anti_ground_th16")), arm) if "Electro Dragon" in t["army_ref"]]
+    assert mixes and mixes[0]["core"][0] == "Electro Dragon"                     # and it leads a tailored army where it fits
+    assert next(t for t in gamedata.tactics() if t["id"] == "edrag_dragon_mix")["army_ref"]["Electro Dragon"] == 6
