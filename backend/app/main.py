@@ -777,13 +777,18 @@ async def _upgrade_pick(req: VillageScoutRequest, progress) -> dict:
                 "image": image, "lines": [f"Tap {row['name']}, then Upgrade and confirm."],
                 "advice": f"Tap {row['name']}."}
     await _say(progress, f"Reading {len(shots)} screen(s) of the Builders menu and your resource bar (AI vision)…")
-    reads = await asyncio.gather(*[_vision(vision.read_upgrade_list, sh, llm, what=f"Builders menu screen {i + 1}")
+    reads = await asyncio.gather(*[_vision(vision.read_build_screen, sh, llm, what=f"Builders menu screen {i + 1}")
                                    for i, sh in enumerate(shots)],
                                  _vision(vision.read_village_hud, shots[0], llm, what="the resource bar"))
-    pages = [r[0] for r in reads[:-1] if r[0] is not None]
+    screens = [r[0] for r in reads[:-1] if r[0] is not None]
     hud = reads[-1][0]
-    if not pages:
+    if not screens:
         raise HTTPException(502, reads[0][1] or "could not read the Builders menu")
+    pages = [p["rows"] for p in screens]
+    counters = [(p["builders_free"], p["builders_total"]) for p in screens if p["builders_total"]]
+    if counters:   # the free/total builders counter the game shows on the Build list wins over the resource bar
+        free, total = max(set(counters), key=counters.count)
+        hud = {**(hud or {}), "builders_free": free, "builders_total": total}
     rows = village_mod.merge_rows(pages)
     if hud:
         v, _n = village_mod.apply_hud(v, hud, now)
@@ -973,7 +978,7 @@ async def _self_scout(req: SelfScoutRequest, progress) -> dict:
     if req.builders_file:
         jobs["busy"] = _vision(vision.read_builders_panel, img(req.builders_file), llm, what="the builder panel")
     for i, n in enumerate(req.build_files):
-        jobs[f"build{i}"] = _vision(vision.read_upgrade_list, img(n), llm, what=f"Build list screen {i + 1}")
+        jobs[f"build{i}"] = _vision(vision.read_build_screen, img(n), llm, what=f"Build list screen {i + 1}")
     for i, n in enumerate(req.lab_files):
         jobs[f"lab{i}"] = _vision(vision.read_lab_screen, img(n), llm, what=f"Laboratory screen {i + 1}")
     await _say(progress, f"Reading {len(jobs)} screen(s) of your village (AI vision, this is the slow part)…")
@@ -984,8 +989,10 @@ async def _self_scout(req: SelfScoutRequest, progress) -> dict:
     get = lambda k: done[k][0] if k in done else None  # noqa: E731
     layout = get("layout")
     seen = [VillageBuilding(type=d.type, level=d.level or 1, x=d.x, y=d.y) for d in layout.defenses] if layout else None
-    build_pages = [get(f"build{i}") for i in range(len(req.build_files)) if get(f"build{i}") is not None]
-    build_rows = village_mod.merge_rows(build_pages) if build_pages else []
+    build_screens = [get(f"build{i}") for i in range(len(req.build_files)) if get(f"build{i}") is not None]
+    build_rows = village_mod.merge_rows([p["rows"] for p in build_screens]) if build_screens else []
+    counters = [(p["builders_free"], p["builders_total"]) for p in build_screens if p["builders_total"]]
+    builders_seen = max(set(counters), key=counters.count) if counters else None   # most common reading
     lab_pages = [get(f"lab{i}") for i in range(len(req.lab_files)) if get(f"lab{i}") is not None]
     lab = None
     if lab_pages:
@@ -994,7 +1001,7 @@ async def _self_scout(req: SelfScoutRequest, progress) -> dict:
                "rows": [{k: r.get(k) for k in ("name", "level", "cost", "resource", "hours")} for r in rows]}
     await _say(progress, "Saving your village in the Village Finder…")
     v, summary = village_mod.build_snapshot(base, get("hud"), seen, layout.town_hall if layout else None,
-                                            get("busy"), build_rows, lab, now)
+                                            get("busy"), build_rows, lab, now, builders_seen)
     if v.town_hall <= 1:
         raise HTTPException(422, "couldn't read your Town Hall level: scout from the home screen first")
     sid = village_finder.save(v.model_dump(), summary)

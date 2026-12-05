@@ -297,14 +297,33 @@ def _upgrade_list_prompt() -> str:
         "Read every row that is visible.\n"
         "Return compact JSON only: {\"rows\": [{\"name\": str, \"level\": int|null (the level it upgrades TO), "
         "\"cost\": int|null, \"resource\": \"gold\"|\"elixir\"|\"dark_elixir\"|null, \"hours\": number|null "
-        "(upgrade duration in hours), \"box\": [ymin, xmin, ymax, xmax]}]}. Coordinates normalised to 0-1000. "
-        "No other text."
+        "(upgrade duration in hours), \"box\": [ymin, xmin, ymax, xmax]}], \"builders_free\": int|null, "
+        "\"builders_total\": int|null}. The builders numbers are the free/total builders counter shown on this "
+        "screen (e.g. \"4/5\" below the list or at the top). Coordinates normalised to 0-1000. No other text."
     )
+
+
+def read_build_screen(image: bytes, llm) -> dict:
+    """One screen of the Build list: its rows plus the free/total builders counter the game shows on it."""
+    small, mime = shrink(image)
+    resp = llm.json(_upgrade_list_prompt(), image=small, mime=mime, vision=True)
+    out = {"rows": _upgrade_rows(resp), "builders_free": None, "builders_total": None}
+    if isinstance(resp, dict):
+        for k in ("builders_free", "builders_total"):
+            v = resp.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 8:
+                out[k] = int(v)
+    if out["builders_free"] is not None and out["builders_total"] is not None and out["builders_free"] > out["builders_total"]:
+        out["builders_free"] = out["builders_total"] = None
+    return out
 
 
 def read_upgrade_list(image: bytes, llm) -> list[dict]:
     small, mime = shrink(image)
-    resp = llm.json(_upgrade_list_prompt(), image=small, mime=mime, vision=True)
+    return _upgrade_rows(llm.json(_upgrade_list_prompt(), image=small, mime=mime, vision=True))
+
+
+def _upgrade_rows(resp) -> list[dict]:
     rows = resp.get("rows") if isinstance(resp, dict) else None
     out = []
     for r in rows if isinstance(rows, list) else []:

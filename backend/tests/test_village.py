@@ -595,3 +595,33 @@ def test_scan_stops_at_max_pages(monkeypatch, tmp_path):
     c = TestClient(main.app)
     res = [c.post("/village/scan?max_pages=4" + ("&reset=true" if i == 0 else "")).json() for i in range(6)]
     assert [r["pages"] for r in res] == [1, 2, 3, 4, 4, 4] and not res[4]["new"]
+
+
+def test_builders_counter_on_the_build_list_wins_and_eagle_is_not_rebuilt():
+    from app import vision
+    png = _png_bytes(3)
+    scr = vision.read_build_screen(png, FakeLLM({"vision": [{"rows": [
+        {"name": "Cannon", "level": 21, "cost": 5, "resource": "gold", "hours": 3, "box": [1, 1, 20, 50]}],
+        "builders_free": 4, "builders_total": 5}]}))
+    assert scr["builders_free"] == 4 and scr["builders_total"] == 5 and scr["rows"][0]["name"] == "Cannon"
+    bad = vision.read_build_screen(png, FakeLLM({"vision": [{"rows": [], "builders_free": 6, "builders_total": 5}]}))
+    assert bad["builders_free"] is None
+    # the home-screen HUD said 0 free; the Build list says 4/5: 4 are free
+    seen = [VillageBuilding(type="Cannon", level=20, x=10, y=10)]       # the Eagle Artillery was missed by the screenshot read
+    v, summary = vg.build_snapshot(Village(town_hall=16), {"builders_free": 0, "builders_total": 5}, seen, 16, None,
+                                   [{"name": "Cannon", "level": 21, "cost": 1, "resource": "gold", "hours": 1}], None, NOW,
+                                   builders=(4, 5))
+    assert summary["builders_free"] == 4 and summary["builders_total"] == 5
+    cands = vg.candidates(v, NOW)
+    assert not [c for c in cands if c["new"]], "a screenshot-read village must not suggest building what it merely missed"
+    # but the game's own list can say it: a row at level 1 means it really is new
+    v2, _ = vg.build_snapshot(Village(town_hall=16), None, seen, 16, None,
+                              [{"name": "Eagle Artillery", "level": 1, "cost": 1, "resource": "gold", "hours": 1}], None, NOW)
+    assert [c for c in vg.candidates(v2, NOW) if c["building"] == "EagleArtillery" and c["new"]]
+    # a row the layout read produced no candidate for still becomes one (the game is the authority)
+    v3, _ = vg.build_snapshot(Village(town_hall=16), None, seen, 16, None,
+                              [{"name": "Eagle Artillery", "level": 6, "cost": 9, "resource": "gold", "hours": 9}], None, NOW)
+    eagle = [c for c in vg.candidates(v3, NOW) if c["building"] == "EagleArtillery"]
+    assert eagle and eagle[0]["from"] == 5 and eagle[0]["verified"] and not eagle[0]["new"]
+    # base analysis: unseen buildings are unknown, not level 0
+    assert vg.base_needs(v3)["ground"] > 0.5

@@ -1409,29 +1409,53 @@ public class OverlayService extends Service {
     }
 
     // START DEFENSE: step 1 circle the Builders button; NEXT reads the opened list and circles the best upgrade
+    private JSONArray pickNames = new JSONArray();   // Build list screens captured so far (max 4)
+
     private void startDefense() {
         endGuide(null);
         guideMode = "upgrade";
         guideStep = 0;
+        pickNames = new JSONArray();
+        lastBestName = null;
+        upgradeShown = false;
         JSONObject at = builderButton != null ? builderButton : defaultBuilderButton();
         showGuide(new JSONArray().put(mark(at.optDouble("u"), at.optDouble("v"), "1. Tap Build", "tap")));
         guideRow.setVisibility(View.VISIBLE);
-        backBtn.setVisibility(View.GONE);
         nextBtn.setVisibility(View.VISIBLE);
-        nextBtn.setText("NEXT  ▸  list is open");
-        upgradeShown = false;
+        nextBtn.setText("NEXT  ▸  capture screen 1 of " + SCAN_PAGES);
         backBtn.setText("USE SAVED");
         backBtn.setVisibility(View.VISIBLE);
         clearContent();
         List<String> howTo = new ArrayList<>();
         howTo.add("1. Tap the Build button (circled, bottom right) to open the list of possible upgrades.");
-        howTo.add("2. With the list open, press NEXT. The panel shrinks to the wizard and the overlay watches your screen (read-only). Scroll the list slowly, one screen at a time: it takes 4 screens.");
-        howTo.add("3. The agents read the screens, check your base (air / ground / troops), loot, free builders and the war start time, then circle the best upgrade or say wait.");
+        howTo.add("2. Press NEXT to capture screen 1 of " + SCAN_PAGES + ". Scroll the list down one screen and press NEXT again, until all " + SCAN_PAGES + " are taken (or press DONE if the list is shorter).");
+        howTo.add("3. The agents read the screens (and the free builders counter), check your base, loot and the war start time, then circle the best upgrade or say wait.");
         howTo.add("Already scouted your village? Press USE SAVED: no screenshots, advice from the saved village.");
         addInfoCard("Upgrade Suggestions", howTo);
-        status.setTextColor(Color.rgb(245, 158, 11));
+        status.setTextColor(Color.rgb(245, 185, 66));
         status.setText("Tap the circled Build button, then NEXT.");
         tts.speak("Tap the build button, then press next.", TextToSpeech.QUEUE_FLUSH, null, "g1");
+    }
+
+    private void pickCapture() {
+        if (busy) return;
+        captureOnly(name -> {
+            pickNames.put(name);
+            int n = pickNames.length();
+            tts.speak("Screen " + n + " of " + SCAN_PAGES, TextToSpeech.QUEUE_FLUSH, null, "scan" + n);
+            if (n >= SCAN_PAGES) { submitPick(); return; }
+            showGuide(new JSONArray());
+            status.setTextColor(Color.rgb(245, 185, 66));
+            status.setText("Screen " + n + " of " + SCAN_PAGES + " captured. Scroll the list down one screen, then press NEXT.");
+            nextBtn.setText("NEXT  ▸  capture screen " + (n + 1) + " of " + SCAN_PAGES);
+            backBtn.setText("DONE ▸ read now");
+        });
+    }
+
+    private void submitPick() {
+        JSONArray names = pickNames;
+        runJobWith("/village/upgrade-pick", "Reading " + names.length() + " screen(s) of the Build list…", names, null,
+                this::showUpgradeResult);
     }
 
     private JSONObject defaultBuilderButton() {
@@ -1528,6 +1552,7 @@ public class OverlayService extends Service {
         showLines(r);
         JSONObject mk = r.optJSONObject("marker");
         String verdict = r.optString("verdict");
+        pickNames = new JSONArray();
         lastBestName = (mk == null && !r.isNull("best_name")) ? r.optString("best_name", null) : null;
         if (mk != null) {
             showGuide(new JSONArray().put(mark(mk.optDouble("u"), mk.optDouble("v"), mk.optString("label"), "to")));
@@ -1545,7 +1570,7 @@ public class OverlayService extends Service {
         upgradeShown = true;
         backBtn.setText("RESCAN");
         backBtn.setVisibility(View.VISIBLE);
-        nextBtn.setText(lastBestName != null ? "NEXT  ▸  find it" : "NEXT  ▸  scan again");
+        nextBtn.setText(lastBestName != null ? "NEXT  ▸  find it" : "NEXT  ▸  capture again");
         tts.speak(("upgrade".equals(verdict) ? "Upgrade " + (r.optJSONObject("best") != null ? r.optJSONObject("best").optString("name") : "")
                 : r.optString("advice")), TextToSpeech.QUEUE_FLUSH, null, "g2");
     }
@@ -1569,85 +1594,85 @@ public class OverlayService extends Service {
     // SCOUT MY VILLAGE (Village Finder): a guided, read-only tour of your own village. The PC reads every screen
     // with AI vision (expensive), builds one snapshot (storages, builders and their timers, Laboratory, every
     // upgrade the game offers) and saves it in the backend database. Do it any time; a reminder comes every 2 days.
+    // 9 screens in total, each taken when YOU press NEXT (so it is always exactly this many):
+    //   step 0 = home village, steps 1-4 = Build list screens, steps 5-8 = Laboratory screens.
     private int selfStep = 0;
-    private String selfHome, selfBuilders;
+    private String selfHome;
     private JSONArray selfBuild = new JSONArray(), selfLab = new JSONArray();
+    private static final int SELF_STEPS = 9;
 
     private void startSelfScout() {
         endGuide(null);
         guideMode = "self";
         selfStep = 0;
         selfHome = null;
-        selfBuilders = null;
         selfBuild = new JSONArray();
         selfLab = new JSONArray();
         showSelfStep();
     }
 
     private void showSelfStep() {
-        String[] title = {"Step 1 of 3: home village (1 screen)", "Step 2 of 3: Build list (4 screens)",
-                "Step 3 of 3: Laboratory (4 screens)", "Optional: builder timers (1 screen)"};
-        String[] how = {
-                "Open your HOME village, zoom fully out, keep the resource bar and the builder counter visible, then press NEXT.",
-                "Tap Build (bottom right) to open the list of upgrades, press NEXT, then scroll the list slowly, one screen at a time. I take 4 screens by myself (SKIP to leave it out).",
-                "Tap your Laboratory and open Research, press NEXT, then scroll the list slowly, one screen at a time. I take 4 screens (SKIP to leave it out).",
-                "Tap the builder counter at the top so the builders with their timers show, then press NEXT. Or SKIP and I will assume busy builders need a day."};
+        String title, how;
+        if (selfStep == 0) {
+            title = "Screen 1 of 9: home village";
+            how = "Open your HOME village, zoom fully out, keep the resource bar visible, then press NEXT.";
+        } else if (selfStep <= 4) {
+            int k = selfStep;
+            title = "Screen " + (selfStep + 1) + " of 9: Build list " + k + " of 4";
+            how = k == 1 ? "Tap Build (bottom right) so the list of upgrades opens (it also shows how many builders are free), then press NEXT."
+                    : "Scroll the Build list down by one screen, then press NEXT.";
+        } else {
+            int k = selfStep - 4;
+            title = "Screen " + (selfStep + 1) + " of 9: Laboratory " + k + " of 4";
+            how = k == 1 ? "Close the Build list. Tap your Laboratory > Research so the troop list opens, then press NEXT."
+                    : "Scroll the Laboratory list down by one screen, then press NEXT.";
+        }
         clearContent();
         List<String> l = new ArrayList<>();
-        l.add(how[selfStep]);
-        addInfoCard(title[selfStep], l);
+        l.add(how);
+        if (selfStep >= 1 && selfStep != 5) l.add("Short list? Press the left button to skip the rest of this list.");
+        addInfoCard(title, l);
         showGuide(new JSONArray());
         guideRow.setVisibility(View.VISIBLE);
         nextBtn.setVisibility(View.VISIBLE);
-        nextBtn.setText("NEXT");
-        backBtn.setText("SKIP");
-        backBtn.setVisibility(selfStep == 0 ? View.GONE : View.VISIBLE);
+        nextBtn.setText("NEXT  ▸  capture");
+        backBtn.setText(selfStep >= 5 ? "DONE ▸ read" : "NEXT LIST ▸");
+        backBtn.setVisibility(selfStep == 0 || selfStep == 1 || selfStep == 5 ? View.GONE : View.VISIBLE);
         status.setTextColor(Color.rgb(245, 185, 66));
-        status.setText(title[selfStep] + ". Up to 9 screens are read with AI, so this takes a minute at the end.");
-        tts.speak(title[selfStep], TextToSpeech.QUEUE_FLUSH, null, "self" + selfStep);
+        status.setText(title + ". Nine screens in all, read with AI at the end (about a minute).");
+        tts.speak(title, TextToSpeech.QUEUE_FLUSH, null, "self" + selfStep);
     }
 
     private void selfNext() {
-        if (busy || scanning) return;
-        if (selfStep == 0 || selfStep == 3) {
-            captureOnly(name -> {
-                if (selfStep == 0) selfHome = name; else selfBuilders = name;
-                selfAdvance();
-            });
-        } else {
-            startScan((names, err) -> {
-                endScanUi();
-                if (err == null && names != null) {
-                    if (selfStep == 1) selfBuild = names; else selfLab = names;
-                }
-                selfAdvance();
-            });
-        }
+        if (busy) return;
+        captureOnly(name -> {
+            if (selfStep == 0) selfHome = name;
+            else if (selfStep <= 4) selfBuild.put(name);
+            else selfLab.put(name);
+            selfStep++;
+            if (selfStep >= SELF_STEPS) submitSelfScout(); else showSelfStep();
+        });
     }
 
+    /** Short list: leave out the rest of this list (Build list -> Laboratory, Laboratory -> read everything). */
     private void selfSkip() {
-        if (busy || scanning) return;
-        selfAdvance();
-    }
-
-    private void selfAdvance() {
-        selfStep++;
-        if (selfStep <= 3) { showSelfStep(); return; }
-        submitSelfScout();
+        if (busy) return;
+        if (selfStep >= 1 && selfStep <= 4) { selfStep = 5; showSelfStep(); }
+        else submitSelfScout();
     }
 
     private void submitSelfScout() {
-        if (selfHome == null && selfBuilders == null && selfBuild.length() == 0 && selfLab.length() == 0) {
+        if (selfHome == null && selfBuild.length() == 0 && selfLab.length() == 0) {
             endGuide("Nothing was captured: start again and press NEXT on each step.");
             return;
         }
         try {
             JSONObject body = new JSONObject();
             if (selfHome != null) body.put("home_file", selfHome);
-            if (selfBuilders != null) body.put("builders_file", selfBuilders);
             body.put("build_files", selfBuild).put("lab_files", selfLab);
             guideRow.setVisibility(View.GONE);
-            runJobBody("/village/self-scout", "Reading your village (several screens, this takes a minute)…", null, null,
+            int n = (selfHome != null ? 1 : 0) + selfBuild.length() + selfLab.length();
+            runJobBody("/village/self-scout", "Reading " + n + " screens of your village (this takes a minute)…", null, null,
                     body, r -> {
                         guideMode = "";
                         showLines(r);
@@ -1714,13 +1739,17 @@ public class OverlayService extends Service {
 
     private void guideNext() {
         if ("self".equals(guideMode)) { selfNext(); return; }
-        if ("upgrade".equals(guideMode)) { if (lastBestName != null) locateBest(); else startScan(); }
+        if ("upgrade".equals(guideMode)) { if (lastBestName != null) locateBest(); else if (upgradeShown) startDefense(); else pickCapture(); }
         else if ("layout".equals(guideMode)) layoutOverlay();
     }
 
     private void guideBack() {
         if ("self".equals(guideMode)) selfSkip();
-        else if ("upgrade".equals(guideMode)) { if (upgradeShown) startScan(); else savedAdvice(); }
+        else if ("upgrade".equals(guideMode)) {
+            if (upgradeShown) startDefense();                       // RESCAN
+            else if (pickNames.length() > 0) submitPick();          // DONE: read the screens taken so far
+            else savedAdvice();                                     // USE SAVED
+        }
     }
 
     /** No screenshots at all: advice from the saved village (Village Finder): war, loot, builders, lab. */
@@ -1728,7 +1757,7 @@ public class OverlayService extends Service {
         runJobBody("/village/advice", "Planning from your saved village…", null, null, new JSONObject(), r -> {
             showLines(r);
             status.setTextColor(Color.rgb(228, 228, 231));
-            status.setText("Advice from your saved village. Scan the Build list for fresh costs.");
+            status.setText("Advice from your saved village. Capture the Build list for fresh costs.");
             upgradeShown = true;
             backBtn.setText("RESCAN");
             tts.speak(r.optString("speech", ""), TextToSpeech.QUEUE_FLUSH, null, "adv");

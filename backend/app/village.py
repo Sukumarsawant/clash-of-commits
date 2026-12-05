@@ -630,7 +630,7 @@ def progress(village: Village) -> dict[str, float]:
         if t in NOT_BUILT or t not in data()["upgrades"]:
             continue
         miss = expected_count(t, th) - have.get(t, 0)
-        if village.buildings and miss > 0:
+        if village.buildings and miss > 0 and not village.scouted_at:
             cats.setdefault(category(t), []).extend([(0, max_level(t, th) or 1)] * miss)
     cats["hero"] = [(h.get("level", 0), h.get("maxLevel") or 1) for h in village.heroes]
     troops = [(t.get("level", 0), t.get("maxLevel") or 1) for t in village.troops]
@@ -724,15 +724,29 @@ def candidates(village: Village, now: datetime) -> list[dict]:
             out.append({"id": f"{b.type}#{idx}", "building": b.type, "category": category(b.type), "new": False,
                         "from": b.level, "to": b.level + 1, "max": mx, "resource": res, "cost": cost, "hours": hours,
                         "verified": bool(real)})
+    new_in_list = {canon(r["name"]) for r in village.upgradable if r.get("name") and r.get("level") == 1}
     if village.buildings:  # buildings this TH unlocks that the player hasn't built yet
         for t in all_types():
             if t in NOT_BUILT or t not in data()["upgrades"]:
                 continue
+            if village.scouted_at and t not in new_in_list:
+                continue   # a scout read the layout from a screenshot, which misses buildings (e.g. an Eagle
+                           # Artillery you already have): only the game's own list may say "build a new one"
             for k in range(seen.get(t, 0), expected_count(t, th)):
                 res, cost, hours = upgrade_cost(t, 1)
                 out.append({"id": f"{t}#{k + 1}", "building": t, "category": category(t), "new": True,
                             "from": 0, "to": 1, "max": max_level(t, th) or 1, "resource": res, "cost": cost,
                             "hours": hours})
+    have = {(c["building"], c["to"]) for c in out}
+    for r in village.upgradable:   # rows the game offers that the (screenshot-read) layout didn't produce
+        t, lv = canon(r.get("name") or ""), r.get("level")
+        if not t or not lv or t in NOT_BUILT or t in data()["heroes"] or t not in data()["upgrades"] or (t, lv) in have:
+            continue
+        have.add((t, lv))
+        res, cost, hours = upgrade_cost(t, lv)
+        out.append({"id": f"{t}@{lv}", "building": t, "category": category(t), "new": lv == 1, "from": lv - 1, "to": lv,
+                    "max": max_level(t, th) or lv, "resource": r.get("resource") or res, "cost": r.get("cost") or cost,
+                    "hours": r.get("hours") or hours, "verified": True})
     for h in village.heroes:
         until = parse_time(h.get("upgrading_until"))
         lv, mx = h.get("level", 0), h.get("maxLevel") or 0
@@ -746,8 +760,9 @@ def candidates(village: Village, now: datetime) -> list[dict]:
         if not r.get("name") or not lv:
             continue
         res, cost, hours = lab_cost(lv)
+        api_max = next((t.get("maxLevel") for t in village.troops if t.get("name") == r["name"]), None)
         out.append({"id": f"{r['name']}#lab", "building": r["name"], "category": "army", "new": False, "from": lv - 1,
-                    "to": lv, "max": lv, "resource": r.get("resource") or res, "cost": r.get("cost") or cost,
+                    "to": lv, "max": max(lv, api_max or lv), "resource": r.get("resource") or res, "cost": r.get("cost") or cost,
                     "hours": r.get("hours") or hours, "lab": True, "verified": True})
     for t in [] if village.lab_options else village.troops:  # else: estimate from troop levels (API / file)
         lv, mx = t.get("level", 0), t.get("maxLevel") or 0
@@ -1111,6 +1126,8 @@ def _level_ratio(village: Village, btype: str) -> float | None:
     if not n or not mx:
         return None
     levels = sorted((b.level for b in village.buildings if b.type == btype), reverse=True)[:n]
+    if village.scouted_at:   # read from a screenshot: unseen buildings are unknown, not level 0
+        return sum(min(1.0, lv / mx) for lv in levels) / len(levels) if levels else None
     return sum(min(1.0, lv / mx) for lv in levels) / n
 
 
@@ -1344,11 +1361,14 @@ def make_alerts(plan, now: datetime, soon_minutes: int = 30) -> list[dict]:
 # ---------- own-village scout ----------
 
 def build_snapshot(base: Village, hud: dict | None, seen: list | None, th: int | None, busy_rows: list[dict] | None,
-                   build_rows: list[dict], lab: dict | None, now: datetime) -> tuple[Village, dict]:
+                   build_rows: list[dict], lab: dict | None, now: datetime,
+                   builders: tuple[int | None, int | None] | None = None) -> tuple[Village, dict]:
     """Everything the own-village scout read -> one Village (for the planner and the Village Finder) + a summary.
     hud: resource bar / builder counter; seen: buildings with levels and positions; busy_rows: the builder panel;
     build_rows: the (merged) Build list; lab: the Laboratory screen. Anything not read keeps the base value."""
     v = base
+    if builders and builders[1]:   # free/total shown on the Build list screens: more reliable than the home HUD
+        hud = {**(hud or {}), "builders_free": builders[0], "builders_total": builders[1]}
     if hud:
         v, _ = apply_hud(v, hud, now)
     upd: dict = {"scouted_at": iso(now)}
