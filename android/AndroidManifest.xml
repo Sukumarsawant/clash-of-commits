@@ -19,6 +19,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".DashboardActivity" android:exported="false" android:label="Vizzard Dashboard" />
+
         <service android:name=".OverlayService" android:exported="false" />
     </application>
 </manifest>

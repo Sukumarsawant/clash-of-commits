@@ -113,6 +113,9 @@ public class MainActivity extends Activity {
         perm.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:" + getPackageName()))));
         col.addView(perm);
+        Button dash = button("Open dashboard: agents, critiques, history", false);
+        dash.setOnClickListener(v -> startActivity(new Intent(this, DashboardActivity.class)));
+        col.addView(dash);
         Button start = button("2. Start overlay and go back to the game", true);
         start.setOnClickListener(v -> startOverlay());
         col.addView(start);

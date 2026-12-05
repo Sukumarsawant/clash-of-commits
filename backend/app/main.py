@@ -12,7 +12,7 @@ from PIL import Image, UnidentifiedImageError
 
 from app import army, capture, coc_api, config, deploy, enemy, gamedata, memory, redline, tactics, vision
 from app import village as village_mod
-from app import village_finder
+from app import sessions, village_finder
 from app.analysis import analyze
 from app.agents.base import Ctx
 from app.events import bus
@@ -81,6 +81,21 @@ def events(after: int = 0):
     hist = bus.history[after:]
     return {"next": after + len(hist), "running": _run_lock.locked(),
             "events": [e.model_dump(exclude={"data"}) for e in hist]}
+
+
+@app.get("/sessions")
+def sessions_list(limit: int = 30):
+    """Past runs for the dashboard: who took part and how many messages / rejections each agent had."""
+    return {"sessions": sessions.list_sessions(limit)}
+
+
+@app.get("/sessions/{session_id}")
+def session_detail(session_id: int):
+    """The whole conversation of one past run."""
+    s = sessions.get(session_id)
+    if s is None:
+        raise HTTPException(404, "unknown session")
+    return s
 
 
 @app.get("/inputs")
@@ -303,6 +318,8 @@ async def _execute(inputs: dict) -> dict:
             step["image_url"] = asset["image_url"]
         scenarios_out.append(sd)
 
+    sessions.save("battle", f"{final['layout'].name}: {len(final.get('scenarios', []))} plan(s)"
+                  + ("" if final.get("approved") else ", none approved"), [e.model_dump() for e in bus.history])
     return {
         "run_id": final.get("run_id"),
         "approved": bool(final.get("approved")),
@@ -1121,7 +1138,10 @@ async def _run_village(inputs: dict, notes: list[str]) -> dict:
         except Exception as exc:
             await bus.broadcast(AgentEvent(agent="System", mode="village", type="error", content=str(exc)))
             raise HTTPException(500, f"village plan failed: {exc}")
-    return {"plan": final["plan"].model_dump(), "tokens": ctx.tokens()}
+    plan = final["plan"]
+    sessions.save("village", f"TH{plan.town_hall} upgrade plan: {len(plan.sequence)} steps",
+                  [e.model_dump() for e in bus.history])
+    return {"plan": plan.model_dump(), "tokens": ctx.tokens()}
 
 
 @app.get("/runs")

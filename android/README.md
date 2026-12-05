@@ -62,6 +62,13 @@ Tap **🛡 DEFENSE ▾** for two actions. Each captures the screen, runs as a jo
 
 **👁** (panel header) hides or shows only the building overlay, while **—** minimizes only the panel. **✖ END** removes the overlay. In settings, pick your village file for building levels, builder timers and war times (the API has no buildings).
 
+## Dashboard: the agents at work
+Open the app and tap **Open dashboard**. It shows the agent team, what each one said, what the critics rejected, and the whole conversation in order:
+- **Agents:** the team for the run (attack plan: Scout, Scout Critic, Tactician, Critic, Reviewer; village plan: Architect, Economist, Chief Reviewer), with what each does, how many messages it sent and how many were rejected. The agent speaking right now is marked amber.
+- **Verdict:** the final briefing, plus totals: messages, rejections, rounds, tokens.
+- **Conversation:** every message as a card with the agent, the kind (thought, proposal, critique, verdict) and the round. Critiques are outlined amber, rejections red. When a plan is rejected you see the Tactician revise in the next round. **Critiques & verdicts** filters the list to just the critics.
+- **Live / History:** Live follows the run on the PC as it happens. History lists past runs (every scout and upgrade plan is kept in the backend database) and opens any of them to look back at who said what.
+
 ## Enemy data from the official API
 - **War / CWL:** with your player tag set, the backend reads your clan's current war roster. Gemini reads the enemy's name and map number from the scout screen, and the backend fetches that enemy's profile: TH level and hero levels.
 - **Any other enemy:** type their tag in "Enemy player tag".

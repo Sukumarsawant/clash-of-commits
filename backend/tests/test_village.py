@@ -625,3 +625,23 @@ def test_builders_counter_on_the_build_list_wins_and_eagle_is_not_rebuilt():
     assert eagle and eagle[0]["from"] == 5 and eagle[0]["verified"] and not eagle[0]["new"]
     # base analysis: unseen buildings are unknown, not level 0
     assert vg.base_needs(v3)["ground"] > 0.5
+
+
+def test_runs_are_kept_as_sessions_for_the_dashboard(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, "get_llm", lambda: None)
+    c = TestClient(main.app)
+    assert c.get("/sessions").json() == {"sessions": []}
+    assert c.post("/village/plan", json={"village_file": "village_01.json", "now": "2026-12-05T12:00:00Z"}).status_code == 200
+    r = c.post("/run", json={"layout_file": "anti_ground_th16.json", "attacker_file": "sample_attacker_th16.json",
+                             "defender_file": "sample_defender_th16.json", "rules": ["no air attacks"]})
+    assert r.status_code == 200, r.text
+    sess = c.get("/sessions").json()["sessions"]
+    assert [s["kind"] for s in sess] == ["battle", "village"]                 # newest first
+    assert {"Scout", "Tactician", "Critic", "Reviewer"} <= set(sess[0]["agents"])
+    assert sess[0]["agents"]["Critic"]["rejected"] >= 1                        # the "no air" rule made the Critic reject
+    assert {"Architect", "Economist", "Chief Reviewer"} <= set(sess[1]["agents"])
+    full = c.get(f"/sessions/{sess[0]['id']}").json()
+    assert full["events"][0]["agent"] == "System" and any(e["type"] == "critique" for e in full["events"])
+    assert "data" not in full["events"][0] and c.get("/sessions/9999").status_code == 404
