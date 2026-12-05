@@ -339,7 +339,7 @@ public class OverlayService extends Service {
         status.setText("Open the enemy base, zoom fully out, then SCOUT.");
         panel.addView(status);
 
-        tagField = field("Your player tag, e.g. #8U0C2C82L", Api.prefs(this).getString("tag", ""));
+        tagField = field("Your player tag, e.g. #PLAYERTAG", Api.prefs(this).getString("tag", ""));
         enemyField = field("Enemy tag (optional)", Api.prefs(this).getString("enemy", ""));
         panel.addView(tagField);
         panel.addView(enemyField);
