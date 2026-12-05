@@ -1,14 +1,11 @@
 """Edge cases of the core modules: the small defensive branches (cancelled runs, failing providers, empty data,
 unusual sides) that normal runs never reach. Each test pins the intended fallback."""
 import asyncio
-import math
-from datetime import datetime, timezone
 
 import pytest
 
 from app import analysis, config, gamedata, memory, scout_check, sessions, vision
-from app import enemy as enemy_mod
-from app.agents import base, critic, scout, scout_critic, village_chief
+from app.agents import critic, scout, scout_critic, village_chief
 from app.agents.base import Ctx
 from app.analysis import analyze
 from app.events import EventBus
