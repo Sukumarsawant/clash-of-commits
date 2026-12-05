@@ -45,6 +45,13 @@ class Calibration(BaseModel):
     def to_image(self, x: float, y: float) -> tuple[float, float]:
         return (self.origin_x + (x - y) * self.tile_w / 2, self.origin_y + (x + y) * self.tile_h / 2)
 
+    @classmethod
+    def from_corners(cls, corners: list[list[float]], image_w: int, image_h: int) -> "Calibration":
+        """Exact mapping from the 4 village corners (top, right, bottom, left) as [u, v] screen fractions."""
+        (tu, tv), (ru, _), (_, bv), (lu, _) = corners
+        return cls(image_w=image_w, image_h=image_h, origin_x=tu * image_w, origin_y=tv * image_h,
+                   tile_w=max((ru - lu) * image_w / GRID, 1.0), tile_h=max((bv - tv) * image_h / GRID, 1.0))
+
     def to_grid(self, px: float, py: float) -> tuple[float, float]:
         a = (px - self.origin_x) / (self.tile_w / 2)
         b = (py - self.origin_y) / (self.tile_h / 2)
@@ -59,6 +66,13 @@ class Defense(BaseModel):
     confidence: float = Field(default=1.0, ge=0, le=1)
 
 
+class Blocker(BaseModel):
+    """Anything that makes the red no-deploy zone: a building footprint (size in tiles) or an outer-wall point (size 0)."""
+    x: float
+    y: float
+    size: float = 0
+
+
 class BaseLayout(BaseModel):
     name: str
     town_hall: int = Field(ge=1, le=20)
@@ -68,6 +82,7 @@ class BaseLayout(BaseModel):
     source: Literal["json", "vision"] = "json"
     image: str | None = None
     calibration: Calibration | None = None
+    blockers: list[Blocker] = Field(default_factory=list)  # every building + outer wall, for the red zone
 
     def relative_to_town_hall(self) -> list[tuple[str, float, float]]:
         th = next((d for d in self.defenses if d.type == "TownHall"), None)
@@ -207,6 +222,9 @@ class AttackRequest(BaseModel):
     image_file: str | None = None      # attack-screen screenshot already captured (else capture now)
     capture_source: str | None = None
     brought: dict | None = None        # skip reading the troop bar: {"troops": {...}, "spells": {...}, "heroes": [...], "siege": ...}
+    # the village's 4 grass corners the player fitted on screen, as [u, v] screen fractions:
+    # top, right, bottom, left (grid (0,0), (44,0), (44,44), (0,44)). Exact mapping instead of a guess.
+    corners: list[list[float]] | None = Field(default=None, min_length=4, max_length=4)
 
 
 class Scenario(BaseModel):

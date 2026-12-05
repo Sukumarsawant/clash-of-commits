@@ -7,6 +7,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -15,11 +18,17 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,14 +36,16 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Runs in the background (foreground service) and draws a semi-transparent panel over Clash of Clans.
- * SCOUT: hide the panel -> PC backend screenshots the emulator -> panel comes back -> agents plan
- * (live progress) -> attack plans with 1/2/3-star chances. Nothing is ever sent to the game.
+ * Runs in the background (foreground service) and draws a low-opacity black overlay over Clash of Clans.
+ * An always-visible pill sits at the bottom-left: tapping it toggles the sidebar open/closed with
+ * active/inactive animation. Nothing is ever sent to the game.
  */
 public class OverlayService extends Service {
     static final String ACTION_SHOW = "show";
@@ -43,10 +54,13 @@ public class OverlayService extends Service {
 
     private WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private LinearLayout panel;
-    private TextView bubble, status, log;
+    private LinearLayout panel, contentBox;
+    private FrameLayout bubble;
+    private ImageView bubbleImage;
+    private Bitmap wizard1Bmp, wizard2Bmp;
+    private TextView bubbleFallback, status, log;
     private ScrollView logScroll;
-    private Button scoutBtn, attackBtn, defenseBtn, nextBtn, backBtn;
+    private Button scoutBtn, attackBtn, rescoutBtn, defenseBtn, nextBtn, backBtn;
     private LinearLayout defenseMenu, guideRow;
     private android.widget.EditText tagField, enemyField;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -58,9 +72,14 @@ public class OverlayService extends Service {
     private int spoken = -1;
     private MarkerView markers;
     private WindowManager.LayoutParams markerLp;
+    // corner fitting
+    private CornerView fit;
+    private Runnable afterFit;
+    private float[] corners;               // last locked village corners (screen fractions)
+    private boolean cornerGrid = false;    // the current plan's tiles are on the fitted-corner grid
     private final Runnable ticker = this::tick;
     private WindowManager.LayoutParams panelLp, bubbleLp;
-    private boolean expanded = true, busy = false;
+    private boolean expanded = false, busy = false;
     private TextToSpeech tts;
 
     @Override
@@ -89,7 +108,10 @@ public class OverlayService extends Service {
         startForeground(1, n);
         applyAlpha();
         // test hook: `adb shell am start-foreground-service -a scout -n <pkg>/.OverlayService` = pressing SCOUT
-        if (intent != null && ACTION_SCOUT.equals(intent.getAction())) ui.postDelayed(this::scout, 800);
+        if (intent != null && ACTION_SCOUT.equals(intent.getAction())) {
+            setPanelOpen(true, true);
+            ui.postDelayed(this::scout, 800);
+        }
         return START_STICKY;
     }
 
@@ -97,6 +119,7 @@ public class OverlayService extends Service {
     public void onDestroy() {
         ui.removeCallbacks(ticker);
         if (markers != null) try { wm.removeView(markers); } catch (Exception ignored) {}
+        if (fit != null) try { wm.removeView(fit); } catch (Exception ignored) {}
         try { wm.removeView(panel); } catch (Exception ignored) {}
         try { wm.removeView(bubble); } catch (Exception ignored) {}
         if (tts != null) tts.shutdown();
@@ -107,22 +130,27 @@ public class OverlayService extends Service {
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private WindowManager.LayoutParams params(int w, int h, int x, int y) {
+    private WindowManager.LayoutParams params(int w, int h, int x, int y, int gravity) {
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 // not focusable: the game keeps the keyboard/touch focus; touches outside the panel go to the game
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.gravity = gravity;
         lp.x = x;
         lp.y = y;
         return lp;
     }
 
     private GradientDrawable bg(int color, int radius) {
+        return bgStroke(color, radius, 0);
+    }
+
+    private GradientDrawable bgStroke(int color, int radius, int strokeColor) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
         d.setCornerRadius(dp(radius));
+        if (strokeColor != 0) d.setStroke(Math.max(1, dp(1)), strokeColor);
         return d;
     }
 
@@ -132,60 +160,89 @@ public class OverlayService extends Service {
         b.setAllCaps(false);
         b.setTextSize(12);
         b.setTextColor(Color.WHITE);
-        b.setBackground(bg(Color.argb(200, 55, 65, 81), 6));
+        b.setBackground(bgStroke(Color.argb(150, 0, 0, 0), 6, Color.argb(32, 255, 255, 255)));
         b.setMinWidth(0);
         b.setMinHeight(0);
-        b.setMinimumWidth(dp(34));
-        b.setMinimumHeight(dp(30));
-        b.setPadding(dp(8), dp(2), dp(8), dp(2));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+        b.setMinimumWidth(dp(30));
+        b.setMinimumHeight(dp(28));
+        b.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28));
         lp.setMargins(dp(3), 0, 0, 0);
         b.setLayoutParams(lp);
         return b;
     }
 
+    private Bitmap loadAssetBitmap(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            return BitmapFactory.decodeStream(in);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private void buildViews() {
-        // collapsed bubble
-        bubble = new TextView(this);
-        bubble.setText("⚔");
-        bubble.setTextSize(22);
-        bubble.setGravity(Gravity.CENTER);
-        bubble.setTextColor(Color.BLACK);
-        bubble.setBackground(bg(Color.rgb(245, 158, 11), 28));
-        bubbleLp = params(dp(52), dp(52), dp(8), dp(120));
+        // always-visible bottom-left pill: #F5B942 background with full-size wizard1 (non-active) / wizard2 (active)
+        wizard1Bmp = loadAssetBitmap("wizard1.png");
+        wizard2Bmp = loadAssetBitmap("wizard2.png");
 
-        // expanded panel
+        bubble = new FrameLayout(this);
+        bubble.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        bubble.setClipToOutline(true);
+
+        bubbleImage = new ImageView(this);
+        bubbleImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bubble.addView(bubbleImage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        bubbleFallback = new TextView(this);
+        bubbleFallback.setText("⚔");
+        bubbleFallback.setTextSize(20);
+        bubbleFallback.setGravity(Gravity.CENTER);
+        bubbleFallback.setTextColor(Color.BLACK);
+        bubbleFallback.setVisibility(wizard1Bmp != null ? View.GONE : View.VISIBLE);
+        bubble.addView(bubbleFallback, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        bubbleLp = params(dp(50), dp(50), dp(12), dp(14), Gravity.BOTTOM | Gravity.START);
+
+        // expanded sidebar panel: pure black low-opacity surface with crisp 1dp border (no minimize button)
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(10), dp(8), dp(10), dp(10));
-        panel.setBackground(bg(Color.argb(215, 17, 24, 39), 12));
+        panel.setBackground(bgStroke(Color.argb(190, 0, 0, 0), 12, Color.argb(38, 255, 255, 255)));
+        panel.setVisibility(View.GONE);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("⚔ War Room");
-        title.setTextColor(Color.rgb(245, 158, 11));
+        title.setText("War Room");
+        title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(15);
+        title.setTextSize(14);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        Button fade = small("◐");
-        fade.setOnClickListener(v -> cycleAlpha());
-        Button min = small("—");
-        min.setOnClickListener(v -> setExpanded(false));
-        Button close = small("✕");
-        close.setOnClickListener(v -> stopSelf());
-        Button eye = small("👁");
+        rescoutBtn = small("↻");  // subtle re-scout button after SCOUT button hides
+        rescoutBtn.setVisibility(View.GONE);
+        rescoutBtn.setOnClickListener(v -> { if (!busy && !attacking) scout(); });
+        header.addView(rescoutBtn);
+        Button eye = small("◎");  // show/hide only the building overlay; the pill minimizes only the panel
         eye.setOnClickListener(v -> toggleBuildingOverlay());
         header.addView(eye);
+        Button refit = small("⌖");  // re-fit the village corners (e.g. after zooming or panning mid-attack)
+        refit.setOnClickListener(v -> { if (fit == null && !busy) showFit(attacking ? this::applyCorners : null); });
+        header.addView(refit);
+        Button fade = small("◐");
+        fade.setOnClickListener(v -> cycleAlpha());
+        Button close = small("✕");
+        close.setOnClickListener(v -> stopSelf());
         header.addView(fade);
-        header.addView(min);
         header.addView(close);
         panel.addView(header);
 
         status = new TextView(this);
-        status.setTextColor(Color.rgb(156, 163, 175));
+        status.setTextColor(Color.rgb(161, 161, 170));
         status.setTextSize(11);
+        status.setPadding(0, dp(3), 0, dp(2));
         status.setText("Open the enemy base, zoom fully out, then SCOUT.");
         panel.addView(status);
 
@@ -195,43 +252,47 @@ public class OverlayService extends Service {
         panel.addView(enemyField);
 
         scoutBtn = new Button(this);
-        scoutBtn.setText("🔍  SCOUT THIS BASE");
+        scoutBtn.setText("SCOUT THIS BASE");
         scoutBtn.setAllCaps(false);
         scoutBtn.setTypeface(Typeface.DEFAULT_BOLD);
         scoutBtn.setTextColor(Color.BLACK);
-        scoutBtn.setBackground(bg(Color.rgb(245, 158, 11), 8));
+        scoutBtn.setBackground(bg(Color.WHITE, 8));
         scoutBtn.setOnClickListener(v -> { if (busy && !attacking) cancelScout(); else scout(); });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
-        blp.setMargins(0, dp(6), 0, dp(6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+        blp.setMargins(0, dp(6), 0, dp(5));
         panel.addView(scoutBtn, blp);
 
         attackBtn = new Button(this);
-        attackBtn.setText("⚔  START ATTACK");
+        attackBtn.setText("START ATTACK");
         attackBtn.setAllCaps(false);
         attackBtn.setTypeface(Typeface.DEFAULT_BOLD);
         attackBtn.setTextColor(Color.WHITE);
-        attackBtn.setBackground(bg(Color.rgb(185, 28, 28), 8));
-        attackBtn.setOnClickListener(v -> { if (attacking) stopAttack("Attack stopped."); else startAttack(); });
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        attackBtn.setBackground(bgStroke(Color.argb(210, 153, 27, 27), 8, Color.argb(60, 255, 255, 255)));
+        attackBtn.setOnClickListener(v -> {
+            if (fit != null) lockFit();
+            else if (attacking) stopAttack("Attack stopped.");
+            else startAttack();
+        });
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
         alp.setMargins(0, 0, 0, dp(6));
         panel.addView(attackBtn, alp);
 
         defenseBtn = new Button(this);
-        defenseBtn.setText("🛡  DEFENSE ▾");
+        defenseBtn.setText("DEFENSE  ▾");
         defenseBtn.setAllCaps(false);
         defenseBtn.setTypeface(Typeface.DEFAULT_BOLD);
         defenseBtn.setTextColor(Color.WHITE);
-        defenseBtn.setBackground(bg(Color.rgb(29, 78, 216), 8));
+        defenseBtn.setBackground(bgStroke(Color.argb(150, 0, 0, 0), 8, Color.argb(60, 255, 255, 255)));
         defenseBtn.setOnClickListener(v -> toggleDefenseMenu());
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        dlp.setMargins(0, 0, 0, dp(4));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        dlp.setMargins(0, 0, 0, dp(5));
         panel.addView(defenseBtn, dlp);
 
         defenseMenu = new LinearLayout(this);
         defenseMenu.setOrientation(LinearLayout.VERTICAL);
         LinearLayout r1 = new LinearLayout(this);
-        r1.addView(menuButton("💡 UPGRADE SUGGESTIONS", Color.rgb(22, 163, 74), v -> startDefense()));
-        r1.addView(menuButton("🧩 LAYOUT OVERLAY", Color.rgb(124, 58, 237), v -> layoutOverlay()));
+        r1.addView(menuButton("Upgrade Suggestions", true, v -> startDefense()));
+        r1.addView(menuButton("Layout Overlay", false, v -> layoutOverlay()));
         defenseMenu.addView(r1);
         defenseMenu.setVisibility(View.GONE);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -240,12 +301,11 @@ public class OverlayService extends Service {
         panel.addView(defenseMenu, mlp);
 
         guideRow = new LinearLayout(this);
-        backBtn = menuButton("◀ BACK", Color.rgb(55, 65, 81), v -> guideBack());
-        nextBtn = menuButton("NEXT ▶", Color.rgb(245, 158, 11), v -> guideNext());
-        nextBtn.setTextColor(Color.BLACK);
+        backBtn = menuButton("BACK", false, v -> guideBack());
+        nextBtn = menuButton("NEXT", true, v -> guideNext());
         guideRow.addView(backBtn);
         guideRow.addView(nextBtn);
-        guideRow.addView(menuButton("✖ END", Color.rgb(185, 28, 28), v -> endGuide("Guide ended.")));
+        guideRow.addView(menuButton("END", false, v -> endGuide("Guide ended.")));
         guideRow.setVisibility(View.GONE);
         panel.addView(guideRow, mlp);
 
@@ -258,72 +318,188 @@ public class OverlayService extends Service {
             return false;
         });
 
+        contentBox = new LinearLayout(this);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
+
         log = new TextView(this);
-        log.setTextColor(Color.WHITE);
-        log.setTextSize(11);
+        log.setTextColor(Color.rgb(212, 212, 216));
+        log.setTextSize(10.5f);
         log.setTypeface(Typeface.MONOSPACE);
+        contentBox.addView(log);
+
         logScroll = new ScrollView(this);
-        logScroll.addView(log);
-        panel.addView(logScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230)));
+        logScroll.addView(contentBox);
+        panel.addView(logScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
 
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        panelLp = params(dp(330), WindowManager.LayoutParams.WRAP_CONTENT, screenW - dp(345), dp(10));
+        panelLp = params(dp(345), WindowManager.LayoutParams.WRAP_CONTENT, dp(10), dp(10), Gravity.TOP | Gravity.START);
         panelLp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        layoutForScreen(false);
 
-        View.OnTouchListener drag = new View.OnTouchListener() {
+        View.OnTouchListener bubbleTouch = new View.OnTouchListener() {
             int sx, sy;
             float tx, ty;
             boolean moved;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                WindowManager.LayoutParams lp = v == bubble ? bubbleLp : panelLp;
-                View win = v == bubble ? bubble : panel;
                 switch (e.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        sx = lp.x; sy = lp.y; tx = e.getRawX(); ty = e.getRawY(); moved = false;
+                        sx = bubbleLp.x; sy = bubbleLp.y; tx = e.getRawX(); ty = e.getRawY(); moved = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         int dx = (int) (e.getRawX() - tx), dy = (int) (e.getRawY() - ty);
                         if (Math.abs(dx) + Math.abs(dy) > dp(6)) moved = true;
-                        lp.x = sx + dx; lp.y = sy + dy;
-                        wm.updateViewLayout(win, lp);
+                        bubbleLp.x = Math.max(0, sx + dx);
+                        bubbleLp.y = Math.max(0, sy - dy);  // anchored to BOTTOM | START
+                        wm.updateViewLayout(bubble, bubbleLp);
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!moved && v == bubble) setExpanded(true);
+                        if (!moved) setPanelOpen(!expanded, true);
                         return true;
                 }
                 return false;
             }
         };
-        bubble.setOnTouchListener(drag);
-        title.setOnTouchListener((v, e) -> drag.onTouch(panel, e) || true);
+        View.OnTouchListener panelDrag = new View.OnTouchListener() {
+            int sx, sy;
+            float tx, ty;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        sx = panelLp.x; sy = panelLp.y; tx = e.getRawX(); ty = e.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        panelLp.x = sx + (int) (e.getRawX() - tx);
+                        panelLp.y = sy + (int) (e.getRawY() - ty);
+                        wm.updateViewLayout(panel, panelLp);
+                        return true;
+                }
+                return false;
+            }
+        };
+        bubble.setOnTouchListener(bubbleTouch);
+        title.setOnTouchListener(panelDrag);
 
         wm.addView(panel, panelLp);
+        wm.addView(bubble, bubbleLp);
+        setPanelOpen(false, false);
     }
 
-    /** 👁: show/hide only the building overlay. The panel's — button minimizes only the panel, so you can
-     *  see the buildings without the box, or the screen without the buildings. */
-    private void toggleBuildingOverlay() {
-        if (markers == null) { status.setText("No building overlay yet: run Layout Overlay or Upgrade Suggestions."); return; }
-        boolean show = markers.getVisibility() != View.VISIBLE;
-        markers.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
-        status.setText(show ? "Building overlay shown." : "Building overlay hidden (press 👁 to show it again).");
-    }
+    /** Toggle sidebar open/closed while the bottom-left #F5B942 pill swaps wizard1 (non-active) <-> wizard2 (active). */
+    private void setPanelOpen(boolean open, boolean animate) {
+        expanded = open;
+        DecelerateInterpolator interp = new DecelerateInterpolator();
+        int pillBg = Color.rgb(245, 185, 66);  // #F5B942
 
-    private void setExpanded(boolean ex) {
-        if (ex == expanded) return;
-        expanded = ex;
-        if (ex) { wm.removeView(bubble); wm.addView(panel, panelLp); }
-        else { wm.removeView(panel); wm.addView(bubble, bubbleLp); }
+        if (open) {
+            bubble.setBackground(bgStroke(pillBg, 25, Color.WHITE));
+            if (wizard2Bmp != null) {
+                bubbleImage.setImageBitmap(wizard2Bmp);
+                bubbleFallback.setVisibility(View.GONE);
+            } else if (wizard1Bmp != null) {
+                bubbleImage.setImageBitmap(wizard1Bmp);
+                bubbleFallback.setVisibility(View.GONE);
+            } else {
+                bubbleFallback.setVisibility(View.VISIBLE);
+            }
+            if (animate) {
+                bubble.animate().scaleX(1.08f).scaleY(1.08f).setDuration(180).setInterpolator(interp).start();
+            } else {
+                bubble.setScaleX(1.08f); bubble.setScaleY(1.08f);
+            }
+            panel.animate().cancel();
+            panel.setVisibility(View.VISIBLE);
+            if (animate) {
+                panel.setAlpha(0f);
+                panel.setTranslationX(dp(28));
+                panel.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(interp).start();
+            } else {
+                panel.setAlpha(1f);
+                panel.setTranslationX(0f);
+            }
+        } else {
+            bubble.setBackground(bgStroke(pillBg, 25, Color.argb(80, 0, 0, 0)));
+            if (wizard1Bmp != null) {
+                bubbleImage.setImageBitmap(wizard1Bmp);
+                bubbleFallback.setVisibility(View.GONE);
+            } else {
+                bubbleFallback.setVisibility(View.VISIBLE);
+            }
+            if (animate) {
+                bubble.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(interp).start();
+            } else {
+                bubble.setScaleX(1f); bubble.setScaleY(1f);
+            }
+            panel.animate().cancel();
+            if (animate && panel.getVisibility() == View.VISIBLE) {
+                panel.animate().alpha(0f).translationX(dp(28)).setDuration(160).setInterpolator(interp)
+                        .withEndAction(() -> {
+                            if (!expanded) panel.setVisibility(View.GONE);
+                        }).start();
+            } else {
+                panel.setVisibility(View.GONE);
+            }
+        }
         applyAlpha();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        layoutForScreen(true);
+    }
+
+    /** Adapt pill size, sidebar width, and scroll max height for mobile (portrait/landscape) and PC/emulator. */
+    private void layoutForScreen(boolean pushToWm) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = dm.widthPixels;
+        int screenH = dm.heightPixels;
+        int minSide = Math.min(screenW, screenH);
+
+        int pillSz = Math.max(dp(44), Math.min(dp(54), Math.round(minSide * 0.11f)));
+        bubbleLp.width = pillSz;
+        bubbleLp.height = pillSz;
+        bubbleLp.x = dp(10);
+        bubbleLp.y = dp(12);
+
+        boolean narrow = screenW < dp(500);
+        int panelW = narrow
+                ? Math.max(dp(240), screenW - dp(20))
+                : Math.min(dp(360), Math.max(dp(280), Math.round(screenW * 0.46f)));
+        panelLp.width = panelW;
+        panelLp.x = narrow ? dp(10) : Math.max(dp(8), screenW - panelW - dp(10));
+        panelLp.y = dp(8);
+
+        int bottomReserve = narrow ? (pillSz + dp(24)) : dp(16);
+        int chromeEstimate = dp(225);  // header, status, fields, scout, attack, defense buttons
+        int scrollH = Math.max(dp(110), Math.min(dp(320), screenH - panelLp.y - bottomReserve - chromeEstimate));
+        LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) logScroll.getLayoutParams();
+        if (slp != null) {
+            slp.height = scrollH;
+            logScroll.setLayoutParams(slp);
+        }
+
+        if (pushToWm) {
+            try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) {}
+            try { wm.updateViewLayout(panel, panelLp); } catch (Exception ignored) {}
+        }
     }
 
     private void applyAlpha() {
         float a = Api.prefs(this).getInt("alpha", 70) / 100f;
-        panelLp.alpha = a;
-        bubbleLp.alpha = Math.max(a, 0.6f);
-        try { wm.updateViewLayout(expanded ? panel : bubble, expanded ? panelLp : bubbleLp); } catch (Exception ignored) {}
+        panelLp.alpha = Math.max(a, 0.55f);
+        bubbleLp.alpha = Math.max(a, 0.70f);
+        try { wm.updateViewLayout(panel, panelLp); } catch (Exception ignored) {}
+        try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) {}
+    }
+
+    private void hideForCapture() {
+        panelLp.alpha = 0f;
+        bubbleLp.alpha = 0f;
+        try { wm.updateViewLayout(panel, panelLp); } catch (Exception ignored) {}
+        try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) {}
     }
 
     private void cycleAlpha() {
@@ -342,14 +518,14 @@ public class OverlayService extends Service {
         e.setHint(hint);
         e.setText(value);
         e.setSingleLine(true);
-        e.setTextSize(12);
+        e.setTextSize(11.5f);
         e.setTextColor(Color.WHITE);
-        e.setHintTextColor(Color.rgb(107, 114, 128));
-        e.setBackground(bg(Color.argb(200, 31, 41, 55), 6));
+        e.setHintTextColor(Color.rgb(113, 113, 122));
+        e.setBackground(bgStroke(Color.argb(145, 0, 0, 0), 6, Color.argb(30, 255, 255, 255)));
         e.setPadding(dp(8), dp(4), dp(8), dp(4));
         e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
-        lp.setMargins(0, dp(2), 0, 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32));
+        lp.setMargins(0, dp(3), 0, 0);
         e.setLayoutParams(lp);
         e.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_DOWN) typing(true, e);
@@ -380,9 +556,313 @@ public class OverlayService extends Service {
                 .putString("enemy", enemyField.getText().toString().trim()).apply();
     }
 
+    private void clearContent() {
+        contentBox.removeAllViews();
+        log.setText("");
+        contentBox.addView(log);
+    }
+
     private void line(String s) {
         log.append(s + "\n");
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    // ---------- structured UI builders (clean black, yellow vector stars, ClashKing icon grid) ----------
+
+    private static final class UnitItem {
+        final String name, count, kind, imageUrl;
+        UnitItem(String name, String count, String kind, String imageUrl) {
+            this.name = name;
+            this.count = count;
+            this.kind = kind;
+            this.imageUrl = imageUrl;
+        }
+    }
+
+    private void addPlanHeader(String name, String side, String meta) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(6));
+        row.setLayoutParams(lp);
+
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(13.5f);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        if (side != null && !side.isEmpty()) {
+            TextView badge = new TextView(this);
+            badge.setText("enter " + side + (meta != null && !meta.isEmpty() ? " · " + meta : ""));
+            badge.setTextColor(Color.rgb(161, 161, 170));
+            badge.setTextSize(10.5f);
+            row.addView(badge);
+        }
+        contentBox.addView(row);
+    }
+
+    private void addStarRow(double p1, double p2, double p3) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, 0, dp(8));
+        row.setLayoutParams(rlp);
+
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        boolean compact = screenW < dp(420);
+        double[] vals = new double[]{p1, p2, p3};
+        for (int i = 0; i < 3; i++) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(bgStroke(Color.argb(135, 0, 0, 0), 6, Color.argb(28, 255, 255, 255)));
+            card.setPadding(dp(compact ? 5 : 7), dp(4), dp(compact ? 5 : 7), dp(4));
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            if (i < 2) clp.setMargins(0, 0, dp(compact ? 3 : 5), 0);
+            card.setLayoutParams(clp);
+
+            ClashAssets.StarRowView stars = new ClashAssets.StarRowView(this, i + 1);
+            card.addView(stars);
+
+            View spacer = new View(this);
+            card.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+
+            TextView pct = new TextView(this);
+            pct.setText(Api.pct(vals[i]));
+            pct.setTextColor(Color.rgb(250, 204, 21));
+            pct.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            pct.setTextSize(compact ? 10.5f : 11.5f);
+            card.addView(pct);
+
+            row.addView(card);
+        }
+        contentBox.addView(row);
+    }
+
+    /** Single clean horizontal row of full-image unit tiles with tight xN label underneath. */
+    private void addUnitRow(String heading, List<UnitItem> items) {
+        if (items.isEmpty()) return;
+        addSectionLabel(heading);
+
+        int tileW = Math.max(dp(48), Math.min(dp(56), (panelLp.width - dp(36)) / 5));
+        int iconH = tileW - dp(6);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(0, 0, 0, dp(5));
+        hsv.setLayoutParams(hlp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        for (int i = 0; i < items.size(); i++) {
+            UnitItem u = items.get(i);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            tile.setBackground(bgStroke(Color.argb(140, 0, 0, 0), 6, Color.argb(26, 255, 255, 255)));
+            tile.setPadding(dp(2), dp(2), dp(2), dp(3));
+
+            LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(tileW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i < items.size() - 1) tileLp.setMargins(0, 0, dp(5), 0);
+            tile.setLayoutParams(tileLp);
+
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setBackground(bg(Color.argb(95, 0, 0, 0), 4));
+            iv.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, iconH));
+            if (u.imageUrl != null && !u.imageUrl.isEmpty()) {
+                ClashAssets.loadUrl(iv, u.imageUrl, ui);
+            } else {
+                ClashAssets.loadInto(iv, u.name, u.kind, ui);
+            }
+            tile.addView(iv);
+
+            TextView cnt = new TextView(this);
+            cnt.setText(u.count);
+            cnt.setTextColor(Color.WHITE);
+            cnt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            cnt.setTextSize(10f);
+            cnt.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, dp(2), 0, 0);
+            tile.addView(cnt, tlp);
+
+            row.addView(tile);
+        }
+
+        hsv.addView(row);
+        contentBox.addView(hsv);
+    }
+
+    private void addSectionLabel(String text) {
+        TextView lbl = new TextView(this);
+        lbl.setText(text.toUpperCase(Locale.US));
+        lbl.setTextColor(Color.rgb(161, 161, 170));
+        lbl.setTextSize(9.5f);
+        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(4), 0, dp(3));
+        lbl.setLayoutParams(lp);
+        contentBox.addView(lbl);
+    }
+
+    private void addStepRow(int t, String kind, String unit, int count, String note, String imageUrl) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(bgStroke(Color.argb(125, 0, 0, 0), 6, Color.argb(22, 255, 255, 255)));
+        row.setPadding(dp(6), dp(5), dp(6), dp(5));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, 0, dp(4));
+        row.setLayoutParams(rlp);
+
+        TextView time = new TextView(this);
+        time.setText(String.format(Locale.US, "%d:%02d", t / 60, t % 60));
+        time.setTextColor(Color.rgb(161, 161, 170));
+        time.setTypeface(Typeface.MONOSPACE);
+        time.setTextSize(10);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.WRAP_CONTENT);
+        row.addView(time, tlp);
+
+        if (unit != null && !unit.isEmpty()) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(20), dp(20));
+            ilp.setMargins(0, 0, dp(6), 0);
+            iv.setLayoutParams(ilp);
+            if (imageUrl != null && !imageUrl.isEmpty()) {
+                ClashAssets.loadUrl(iv, imageUrl, ui);
+            } else {
+                ClashAssets.loadInto(iv, unit, kind != null ? kind : "troop", ui);
+            }
+            row.addView(iv);
+        }
+
+        TextView desc = new TextView(this);
+        String cleanUnit = ClashAssets.stripNoise(unit);
+        String prefix = (count > 1 ? count + "× " : "") + cleanUnit;
+        String body = (note != null && !note.isEmpty()) ? prefix + " · " + note : prefix;
+        desc.setText(body);
+        desc.setTextColor(Color.rgb(228, 228, 231));
+        desc.setTextSize(10.5f);
+        row.addView(desc, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        contentBox.addView(row);
+    }
+
+    private void addInfoCard(String heading, List<String> lines) {
+        if (lines.isEmpty()) return;
+        addSectionLabel(heading);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(bgStroke(Color.argb(125, 0, 0, 0), 6, Color.argb(24, 255, 255, 255)));
+        card.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, dp(6));
+        card.setLayoutParams(clp);
+
+        for (int i = 0; i < lines.size(); i++) {
+            String txt = lines.get(i);
+            if (txt == null || txt.trim().isEmpty()) continue;
+            TextView tv = new TextView(this);
+            tv.setText(txt);
+            tv.setTextColor(Color.rgb(212, 212, 216));
+            tv.setTextSize(10.5f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i < lines.size() - 1) lp.setMargins(0, 0, 0, dp(3));
+            tv.setLayoutParams(lp);
+            card.addView(tv);
+        }
+        contentBox.addView(card);
+    }
+
+    private List<UnitItem> unitsFromFormatted(JSONArray arr, String fallbackKind) {
+        List<UnitItem> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String name = o.optString("name");
+            if (name.isEmpty()) continue;
+            String label = o.optString("label", "x" + o.optInt("count", 1));
+            String kind = o.optString("kind", fallbackKind);
+            String imgUrl = o.optString("image_url", null);
+            out.add(new UnitItem(name, label, kind, imgUrl));
+        }
+        return out;
+    }
+
+    private void renderUnitSections(JSONObject formattedUnits, JSONObject troopsObj, JSONObject spellsObj,
+                                    JSONArray heroesArr, String siege) {
+        List<UnitItem> troops = new ArrayList<>();
+        List<UnitItem> spells = new ArrayList<>();
+        List<UnitItem> heroesAndSiege = new ArrayList<>();
+
+        if (formattedUnits != null) {
+            troops.addAll(unitsFromFormatted(formattedUnits.optJSONArray("troops"), "troop"));
+            spells.addAll(unitsFromFormatted(formattedUnits.optJSONArray("spells"), "spell"));
+            heroesAndSiege.addAll(unitsFromFormatted(formattedUnits.optJSONArray("heroes"), "hero"));
+            heroesAndSiege.addAll(unitsFromFormatted(formattedUnits.optJSONArray("siege"), "siege"));
+        }
+
+        if (troops.isEmpty() && troopsObj != null) {
+            Iterator<String> it = troopsObj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String defLbl = "x" + troopsObj.optInt(k, 1);
+                for (ClashAssets.ParsedUnit pu : ClashAssets.splitUnitText(k, "troop", defLbl)) {
+                    if ("spell".equals(pu.kind)) spells.add(new UnitItem(pu.name, pu.countLabel, pu.kind, null));
+                    else if ("hero".equals(pu.kind) || "siege".equals(pu.kind))
+                        heroesAndSiege.add(new UnitItem(pu.name, pu.countLabel, pu.kind, null));
+                    else troops.add(new UnitItem(pu.name, pu.countLabel, pu.kind, null));
+                }
+            }
+        }
+        if (spells.isEmpty() && spellsObj != null) {
+            Iterator<String> it = spellsObj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String defLbl = "x" + spellsObj.optInt(k, 1);
+                for (ClashAssets.ParsedUnit pu : ClashAssets.splitUnitText(k, "spell", defLbl)) {
+                    spells.add(new UnitItem(pu.name, pu.countLabel, "spell", null));
+                }
+            }
+        }
+        if (heroesAndSiege.isEmpty()) {
+            if (heroesArr != null) {
+                for (int i = 0; i < heroesArr.length(); i++) {
+                    String h = heroesArr.optString(i);
+                    for (ClashAssets.ParsedUnit pu : ClashAssets.splitUnitText(h, "hero", "Hero")) {
+                        heroesAndSiege.add(new UnitItem(pu.name, pu.countLabel, "hero", null));
+                    }
+                }
+            }
+            if (siege != null && !siege.isEmpty() && !"null".equals(siege)) {
+                for (ClashAssets.ParsedUnit pu : ClashAssets.splitUnitText(siege, "siege", "x1")) {
+                    heroesAndSiege.add(new UnitItem(pu.name, pu.countLabel, "siege", null));
+                }
+            }
+        }
+
+        addUnitRow("Troops", troops);
+        addUnitRow("Spells", spells);
+        addUnitRow("Heroes & Siege", heroesAndSiege);
     }
 
     // ---------- scouting ----------
@@ -393,13 +873,14 @@ public class OverlayService extends Service {
         typing(false, tagField);
         busy = true;
         cancelled.set(false);
-        scoutBtn.setText("✖  CANCEL SCOUTING");
+        scoutBtn.setVisibility(View.VISIBLE);
+        scoutBtn.setText("CANCEL SCOUTING");
+        rescoutBtn.setVisibility(View.GONE);
         attackBtn.setEnabled(false);
-        log.setText("");
+        clearContent();
         status.setText("Hiding overlay and taking a screenshot…");
         // the PC grabs the emulator screen: get out of the picture first
-        panelLp.alpha = 0f;
-        wm.updateViewLayout(panel, panelLp);
+        hideForCapture();
         String base = Api.base(this);
         ui.postDelayed(() -> new Thread(() -> runScout(base)).start(), 450);
     }
@@ -411,11 +892,12 @@ public class OverlayService extends Service {
         Api.abort();
         busy = false;
         attackBtn.setEnabled(true);
-        scoutBtn.setText("🔍  SCOUT THIS BASE");
+        scoutBtn.setVisibility(View.VISIBLE);
+        scoutBtn.setText("SCOUT THIS BASE");
         applyAlpha();
-        status.setTextColor(Color.rgb(156, 163, 175));
+        status.setTextColor(Color.rgb(161, 161, 170));
         status.setText("Scouting cancelled.");
-        log.setText("");
+        clearContent();
     }
 
     private void runScout(String base) {
@@ -441,7 +923,8 @@ public class OverlayService extends Service {
             ui.post(() -> {
                 busy = false;
                 attackBtn.setEnabled(true);
-                scoutBtn.setText("🔍  SCOUT THIS BASE");
+                scoutBtn.setVisibility(View.VISIBLE);
+                scoutBtn.setText("SCOUT THIS BASE");
                 status.setText("Scouting failed");
                 status.setTextColor(Color.rgb(239, 68, 68));
                 line("ERROR: " + e.getMessage());
@@ -473,62 +956,143 @@ public class OverlayService extends Service {
     private void showResult(JSONObject r) {
         busy = false;
         attackBtn.setEnabled(true);
-        scoutBtn.setText("🔍  SCOUT AGAIN");
+        scoutBtn.setVisibility(View.GONE);
+        rescoutBtn.setVisibility(View.VISIBLE);
         lastRunId = r.optInt("run_id", -1);
         status.setTextColor(Color.rgb(34, 197, 94));
-        status.setText("✔ Scouting completed. Train this army, then START ATTACK.");
-        log.setText("");
+        status.setText("Scouting completed. Train this army, then START ATTACK.");
+        clearContent();
         try {
             JSONObject an = r.getJSONObject("analysis");
             JSONObject en = an.optJSONObject("enemy");
-            String who = en != null && !en.optString("name").isEmpty()
-                    ? en.optString("name") + " · TH" + en.optInt("town_hall") + heroLine(en)
-                    : "TH" + an.getInt("town_hall") + " base";
-            line("ENEMY  " + who);
+            String thMeta = en != null && !en.optString("name").isEmpty()
+                    ? en.optString("name") + " · TH" + en.optInt("town_hall")
+                    : "TH" + an.getInt("town_hall");
+            JSONArray sc = r.getJSONArray("scenarios");
+            if (sc.length() == 0) {
+                if (!r.optString("briefing").isEmpty()) line(r.optString("briefing"));
+                else line("No plan fits your army and rules.");
+                return;
+            }
+            JSONObject best = sc.getJSONObject(0);
+            addPlanHeader(best.getString("name"), best.optString("entry_side"), thMeta);
+            addStarRow(best.getDouble("p1"), best.getDouble("p2"), best.getDouble("p3"));
+            renderUnitSections(
+                    best.optJSONObject("units"),
+                    best.optJSONObject("army"),
+                    best.optJSONObject("spells"),
+                    best.optJSONArray("heroes"),
+                    best.isNull("siege") ? null : best.optString("siege")
+            );
+            JSONArray dep = best.optJSONArray("deploy");
+            if (dep != null && dep.length() > 0) {
+                addSectionLabel("Timed Attack Plan");
+                for (int k = 0; k < dep.length(); k++) {
+                    JSONObject d = dep.getJSONObject(k);
+                    addStepRow(d.optInt("t"), d.optString("kind"), d.optString("unit"),
+                            d.optInt("count", 1), d.optString("note"), d.optString("image_url", null));
+                }
+            }
+
+            // Bottom section: all dynamic model predictions & intel (nothing hardcoded)
+            List<String> intel = new ArrayList<>();
+            if (best.optInt("capacity_troops", 0) > 0) {
+                intel.add("Capacity: " + best.optInt("housing") + "/" + best.optInt("capacity_troops")
+                        + " troops · " + best.optInt("spell_housing") + "/" + best.optInt("capacity_spells") + " spells"
+                        + (best.optString("style").isEmpty() ? "" : " · " + best.optString("style")));
+            }
+            if (!best.optString("notes").isEmpty()) {
+                intel.add("Why this base: " + best.optString("notes"));
+            }
+            JSONObject matchup = best.optJSONObject("matchup");
+            if (matchup != null && matchup.length() > 0) {
+                StringBuilder mb = new StringBuilder("Troop fit: ");
+                Iterator<String> mk = matchup.keys();
+                boolean first = true;
+                while (mk.hasNext()) {
+                    String k = mk.next();
+                    if (!first) mb.append(", ");
+                    mb.append(k).append(" ").append(String.format(Locale.US, "%+.1f", matchup.optDouble(k, 0)));
+                    first = false;
+                }
+                intel.add(mb.toString());
+            }
+            JSONObject weak = an.optJSONObject("weakest_side");
+            if (an.has("air_share") || weak != null) {
+                StringBuilder bb = new StringBuilder("Base: ");
+                if (an.has("air_share")) bb.append("Air bias ").append(Api.pct(an.optDouble("air_share", 0)));
+                if (weak != null) {
+                    bb.append(" · Weakest air: ").append(weak.optString("air", "?"))
+                            .append(", ground: ").append(weak.optString("ground", "?"));
+                }
+                if (an.has("cc")) bb.append(an.optBoolean("cc_central") ? " · Central CC" : " · Lureable CC");
+                intel.add(bb.toString());
+            }
+            if (en != null && en.optJSONArray("heroes") != null && en.optJSONArray("heroes").length() > 0) {
+                JSONArray eh = en.optJSONArray("heroes");
+                StringBuilder hb = new StringBuilder("Enemy heroes: ");
+                for (int i = 0; i < eh.length(); i++) {
+                    JSONObject h = eh.optJSONObject(i);
+                    if (h == null) continue;
+                    if (i > 0) hb.append(", ");
+                    hb.append(h.optString("name")).append(" ").append(h.optInt("level"));
+                }
+                intel.add(hb.toString());
+            }
+            JSONObject rep = an.optJSONObject("scout_report");
+            if (rep != null) {
+                StringBuilder sb = new StringBuilder("Scouting confidence: ")
+                        .append(Api.pct(rep.optDouble("confidence", 1.0)));
+                if (rep.optBoolean("rescouted")) sb.append(" (rescouted)");
+                JSONObject miss = rep.optJSONObject("missing");
+                if (miss != null && miss.length() > 0 && !rep.optBoolean("trusted_source")) {
+                    sb.append(" · unseen: ");
+                    Iterator<String> it = miss.keys();
+                    boolean f = true;
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        if (!f) sb.append(", ");
+                        sb.append(miss.optInt(k)).append("× ").append(k);
+                        f = false;
+                    }
+                }
+                intel.add(sb.toString());
+            }
             JSONObject fr = r.optJSONObject("framing");
             JSONArray fw = fr == null ? null : fr.optJSONArray("warnings");
-            if (fw != null && fw.length() > 0) line("⚠ " + fw.getString(0));
-            JSONArray sc = r.getJSONArray("scenarios");
-            if (sc.length() == 0) { line(""); line("No plan fits your army and rules."); return; }
-            JSONObject best = sc.getJSONObject(0);
-            line("");
-            line("BEST: " + best.getString("name"));
-            line("1★ " + Api.pct(best.getDouble("p1")) + "   2★ " + Api.pct(best.getDouble("p2"))
-                    + "   3★ " + Api.pct(best.getDouble("p3")));
-            line("TRAIN: " + counts(best.getJSONObject("army"), false));
-            line("SPELLS: " + counts(best.getJSONObject("spells"), true)
-                    + (best.isNull("siege") ? "" : " · " + best.getString("siege")));
-            if (!best.optString("notes").isEmpty()) line("WHY: " + best.optString("notes"));
-            line("");
-            JSONArray dep = best.optJSONArray("deploy");
-            for (int k = 0; dep != null && k < Math.min(6, dep.length()); k++) {
-                JSONObject d = dep.getJSONObject(k);
-                line(String.format(Locale.US, "%ds  %s%s %s", d.optInt("t"), d.optInt("count", 1) > 1 ? d.optInt("count") + "× " : "",
-                        d.optString("unit").replace(" Spell", ""), d.optString("note")));
+            for (int i = 0; fw != null && i < fw.length(); i++) intel.add("Capture: " + fw.getString(i));
+            JSONArray bw = best.optJSONArray("warnings");
+            for (int i = 0; bw != null && i < bw.length(); i++) intel.add("Warning: " + bw.getString(i));
+            JSONArray iss = r.optJSONArray("issues");
+            for (int i = 0; iss != null && i < iss.length(); i++) {
+                JSONObject it = iss.optJSONObject(i);
+                if (it != null && best.optString("id").equals(it.optString("scenario"))) {
+                    intel.add("Critic (" + it.optString("severity") + "): " + it.optString("message"));
+                }
             }
-            if (dep != null && dep.length() > 6) line("… +" + (dep.length() - 6) + " more steps (START ATTACK shows them on screen)");
+            JSONArray reasons = best.optJSONArray("reasons");
+            for (int i = 0; reasons != null && i < Math.min(4, reasons.length()); i++) {
+                intel.add("Score: " + reasons.getString(i));
+            }
+            if (!r.optString("briefing").isEmpty()) {
+                intel.add("Briefing: " + r.optString("briefing"));
+            }
             for (int i = 1; i < sc.length(); i++) {
                 JSONObject o = sc.getJSONObject(i);
-                line("");
-                line("ALT " + i + ": " + o.getString("name") + "  1★ " + Api.pct(o.getDouble("p1"))
-                        + " 2★ " + Api.pct(o.getDouble("p2")) + " 3★ " + Api.pct(o.getDouble("p3")));
+                intel.add("Alt " + i + ": " + o.getString("name") + " (" + o.optString("entry_side")
+                        + ") · 1★ " + Api.pct(o.optDouble("p1"))
+                        + " · 2★ " + Api.pct(o.optDouble("p2"))
+                        + " · 3★ " + Api.pct(o.optDouble("p3")));
             }
+            if (lastRunId > 0) {
+                intel.add("Run #" + lastRunId + (r.optInt("tokens", 0) > 0 ? " · " + r.optInt("tokens") + " tokens" : ""));
+            }
+            addInfoCard("Model Predictions & Intel", intel);
         } catch (Exception e) {
             line("Could not show the result: " + e.getMessage());
         }
-        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_UP));  // show the best plan first, not the last line
+        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_UP));
         tts.speak(r.optString("summary", "Scouting completed"), TextToSpeech.QUEUE_FLUSH, null, "scout");
-    }
-
-    private static String heroLine(JSONObject en) {
-        StringBuilder h = new StringBuilder();
-        JSONArray hs = en.optJSONArray("heroes");
-        for (int i = 0; hs != null && i < hs.length(); i++) {
-            JSONObject x = hs.optJSONObject(i);
-            String[] w = x.optString("name").split(" ");
-            h.append(h.length() > 0 ? ", " : " · ").append(w[w.length - 1]).append(" ").append(x.optInt("level"));
-        }
-        return h.toString();
     }
 
     // ---------- defense mode (own village) ----------
@@ -542,14 +1106,14 @@ public class OverlayService extends Service {
     private JSONArray guideSteps = new JSONArray();
     private JSONObject builderButton;     // where the Builders button is on screen (from vision), else default
 
-    private Button menuButton(String text, int color, View.OnClickListener l) {
+    private Button menuButton(String text, boolean primary, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(12);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(Color.WHITE);
-        b.setBackground(bg(color, 8));
+        b.setTextColor(primary ? Color.BLACK : Color.WHITE);
+        b.setBackground(primary ? bg(Color.WHITE, 8) : bgStroke(Color.argb(150, 0, 0, 0), 8, Color.argb(38, 255, 255, 255)));
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
         lp.setMargins(dp(2), 0, dp(2), 0);
@@ -560,11 +1124,11 @@ public class OverlayService extends Service {
     private void toggleDefenseMenu() {
         boolean show = defenseMenu.getVisibility() != View.VISIBLE;
         defenseMenu.setVisibility(show ? View.VISIBLE : View.GONE);
-        defenseBtn.setText(show ? "🛡  DEFENSE ▴" : "🛡  DEFENSE ▾");
+        defenseBtn.setText(show ? "DEFENSE  ▴" : "DEFENSE  ▾");
         if (show) {
-            status.setTextColor(Color.rgb(156, 163, 175));
-            status.setText("UPGRADE SUGGESTIONS: tells you the best upgrade right now.\n"
-                    + "LAYOUT OVERLAY: ghost of the ideal base to build under (open a layout, zoom out).");
+            status.setTextColor(Color.rgb(161, 161, 170));
+            status.setText("Upgrade Suggestions: the best upgrade right now.\n"
+                    + "Layout Overlay: ghost of the ideal base to build under (open a layout, zoom out).");
         }
     }
 
@@ -584,11 +1148,10 @@ public class OverlayService extends Service {
         if (busy || attacking) return;
         busy = true;
         saveFields();
-        status.setTextColor(Color.rgb(156, 163, 175));
+        status.setTextColor(Color.rgb(161, 161, 170));
         status.setText("Hiding overlay and capturing your screen…");
         if (markers != null) markers.setVisibility(View.INVISIBLE);
-        panelLp.alpha = 0f;
-        wm.updateViewLayout(panel, panelLp);
+        hideForCapture();
         String base = Api.base(this);
         ui.postDelayed(() -> new Thread(() -> {
             try {
@@ -642,12 +1205,29 @@ public class OverlayService extends Service {
 
     interface JobDone { void done(JSONObject r) throws Exception; }
 
+    /** Result text as the same black stroked cards the attack plan uses; sections split at ALL-CAPS lines. */
     private void showLines(JSONObject r) {
-        log.setText("");
+        clearContent();
+        List<String> notes = new ArrayList<>();
+        JSONArray na = r.optJSONArray("notes");
+        for (int i = 0; na != null && i < na.length(); i++) notes.add(na.optString(i));
         JSONArray lines = r.optJSONArray("lines");
-        for (int i = 0; lines != null && i < lines.length(); i++) line(lines.optString(i));
-        JSONArray notes = r.optJSONArray("notes");
-        for (int i = 0; notes != null && i < notes.length(); i++) line("⚠ " + notes.optString(i));
+        String head = "Result";
+        List<String> cur = new ArrayList<>();
+        for (int i = 0; lines != null && i < lines.length(); i++) {
+            String ln = lines.optString(i);
+            boolean heading = !ln.isEmpty() && ln.equals(ln.toUpperCase(Locale.US)) && ln.length() < 24
+                    && !ln.startsWith(" ") && ln.matches("[A-Z ]+");
+            if (heading) {
+                addInfoCard(head, cur);
+                head = ln.charAt(0) + ln.substring(1).toLowerCase(Locale.US);
+                cur = new ArrayList<>();
+            } else {
+                cur.add(ln);
+            }
+        }
+        addInfoCard(head, cur);
+        addInfoCard("Notes", notes);
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_UP));
     }
 
@@ -661,11 +1241,12 @@ public class OverlayService extends Service {
         guideRow.setVisibility(View.VISIBLE);
         backBtn.setVisibility(View.GONE);
         nextBtn.setVisibility(View.VISIBLE);
-        nextBtn.setText("NEXT ▶ (list is open)");
-        log.setText("");
-        line("1. Tap the Build button (circled, bottom right) to open the list of possible upgrades.");
-        line("2. When the list is open, press NEXT. The agents check your base (air / ground / troops),");
-        line("   your storages and the war start time, then circle the best upgrade or say wait.");
+        nextBtn.setText("NEXT  ▸  list is open");
+        clearContent();
+        List<String> howTo = new ArrayList<>();
+        howTo.add("1. Tap the Build button (circled, bottom right) to open the list of possible upgrades.");
+        howTo.add("2. With the list open, press NEXT. The agents check your base (air / ground / troops), your storages and the war start time, then circle the best upgrade or say wait.");
+        addInfoCard("Upgrade Suggestions", howTo);
         status.setTextColor(Color.rgb(245, 158, 11));
         status.setText("Tap the circled Build button, then NEXT.");
         tts.speak("Tap the build button, then press next.", TextToSpeech.QUEUE_FLUSH, null, "g1");
@@ -683,13 +1264,13 @@ public class OverlayService extends Service {
             if (mk != null) {
                 showGuide(new JSONArray().put(mark(mk.optDouble("u"), mk.optDouble("v"), mk.optString("label"), "to")));
                 status.setTextColor(Color.rgb(34, 197, 94));
-                status.setText("✔ Tap the circled upgrade, then Upgrade at the bottom and confirm. NEXT = check again.");
+                status.setText("Tap the circled upgrade, then Upgrade at the bottom and confirm. NEXT = check again.");
             } else {
                 showGuide(new JSONArray());
                 status.setTextColor(Color.rgb(245, 158, 11));
-                status.setText("✋ " + r.optString("advice"));
+                status.setText(r.optString("advice"));
             }
-            nextBtn.setText("NEXT ▶ (read again)");
+            nextBtn.setText("NEXT  ▸  read again");
             tts.speak(("upgrade".equals(verdict) ? "Upgrade " + r.optJSONObject("best").optString("name")
                     : r.optString("advice")), TextToSpeech.QUEUE_FLUSH, null, "g2");
         });
@@ -710,9 +1291,9 @@ public class OverlayService extends Service {
             guideRow.setVisibility(View.VISIBLE);
             backBtn.setVisibility(View.GONE);
             nextBtn.setVisibility(View.VISIBLE);
-            nextBtn.setText("↻ REALIGN");
+            nextBtn.setText("REALIGN");
             status.setTextColor(Color.rgb(34, 197, 94));
-            status.setText("✔ Ghost base shown. Drag each real building (from the tray or the village) onto its ghost: "
+            status.setText("Ghost base shown. Drag each real building (from the tray or the village) onto its ghost: "
                     + "red defense, purple army, yellow resource, cyan walls. Not lined up? Zoom out fully and press REALIGN.");
             tts.speak("Ghost base ready. Drag your buildings under it.", TextToSpeech.QUEUE_FLUSH, null, "lay");
         });
@@ -750,22 +1331,84 @@ public class OverlayService extends Service {
         markerLp.gravity = Gravity.TOP | Gravity.START;
         markerLp.alpha = Math.max(0.7f, Api.prefs(this).getInt("alpha", 70) / 100f);
         wm.addView(markers, markerLp);
-        // keep the panel above the markers
-        wm.removeView(expanded ? panel : bubble);
-        wm.addView(expanded ? panel : bubble, expanded ? panelLp : bubbleLp);
+        // keep both the sidebar panel and the bottom-left pill above the markers
+        wm.removeView(panel);
+        wm.removeView(bubble);
+        wm.addView(panel, panelLp);
+        wm.addView(bubble, bubbleLp);
+    }
+
+    /** ◎: show/hide only the building overlay. The panel's pill minimizes only the panel, so you can
+     *  see the buildings without the box, or the screen without the buildings. */
+    private void toggleBuildingOverlay() {
+        if (markers == null) { status.setText("No building overlay yet: run Layout Overlay or Upgrade Suggestions."); return; }
+        boolean show = markers.getVisibility() != View.VISIBLE;
+        markers.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        status.setText(show ? "Building overlay shown." : "Building overlay hidden. Press ◎ to show it again.");
     }
 
     // ---------- attack mode ----------
 
+    /** START ATTACK: first fit the village corners (pre-filled from last time), then capture + plan. */
     private void startAttack() {
+        if (busy) return;
+        showFit(this::captureAndPlan);
+    }
+
+    private void showFit(Runnable then) {
+        float[] start = corners != null ? corners : CornerView.decode(Api.prefs(this).getString("corners", ""));
+        fit = new CornerView(this, start != null ? start : CornerView.defaults());
+        afterFit = then;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        wm.addView(fit, lp);
+        if (!expanded) setPanelOpen(true, false);
+        // keep both the sidebar panel and always-visible pill above the corner diamond
+        wm.removeView(panel);
+        wm.removeView(bubble);
+        wm.addView(panel, panelLp);
+        wm.addView(bubble, bubbleLp);
+        attackBtn.setText("LOCK CORNERS");
+        status.setTextColor(Color.WHITE);
+        status.setText("Zoom fully out, align the 4 corners onto the grass, then tap LOCK CORNERS.");
+    }
+
+    private void lockFit() {
+        corners = fit.corners();
+        Api.prefs(this).edit().putString("corners", CornerView.encode(corners)).apply();
+        try { wm.removeView(fit); } catch (Exception ignored) {}
+        fit = null;
+        attackBtn.setText(attacking ? "STOP ATTACK" : "START ATTACK");
+        status.setTextColor(Color.rgb(212, 212, 216));
+        status.setText("Corners locked. Tap ⌖ if you zoom or pan.");
+        Runnable next = afterFit;
+        afterFit = null;
+        if (next != null) next.run();
+    }
+
+    /** After a re-fit during the attack: move every marker to the new corners (no new scan needed). */
+    private void applyCorners() {
+        if (markers == null) return;
+        if (cornerGrid) {
+            markers.setCorners(corners);
+            line("Markers moved to the new corners.");
+        } else {
+            line("Start a new attack to remap positions from the scout screenshot.");
+        }
+    }
+
+    private void captureAndPlan() {
         if (busy) return;
         busy = true;
         attackBtn.setEnabled(false);
-        attackBtn.setText("⏳  READING YOUR ARMY…");
-        log.setText("");
+        attackBtn.setText("READING YOUR ARMY…");
+        clearContent();
         status.setText("Hiding overlay and reading your troop bar…");
-        panelLp.alpha = 0f;
-        wm.updateViewLayout(panel, panelLp);
+        hideForCapture();
         String base = Api.base(this);
         ui.postDelayed(() -> new Thread(() -> {
             try {
@@ -777,13 +1420,18 @@ public class OverlayService extends Service {
                 }
                 JSONObject body = new JSONObject().put("image_file", cap.getString("name"));
                 if (lastRunId > 0) body.put("run_id", lastRunId);
+                if (corners != null) {
+                    JSONArray k = new JSONArray();
+                    for (int i = 0; i < 4; i++) k.put(new JSONArray().put(corners[2 * i]).put(corners[2 * i + 1]));
+                    body.put("corners", k);
+                }
                 JSONObject r = Api.post(base + "/attack/start", body, 90000);
                 ui.post(() -> onAttackPlan(r));
             } catch (Exception e) {
                 ui.post(() -> {
                     busy = false;
                     attackBtn.setEnabled(true);
-                    attackBtn.setText("⚔  START ATTACK");
+                    attackBtn.setText("START ATTACK");
                     status.setText("Attack plan failed");
                     status.setTextColor(Color.rgb(239, 68, 68));
                     line("ERROR: " + e.getMessage());
@@ -797,27 +1445,77 @@ public class OverlayService extends Service {
         attacking = true;
         attackStart = -1;
         spoken = -1;
+        scoutBtn.setVisibility(View.GONE);
+        rescoutBtn.setVisibility(View.VISIBLE);
         attackSteps = r.optJSONArray("steps");
         if (attackSteps == null) attackSteps = new JSONArray();
         attackBtn.setEnabled(true);
-        attackBtn.setText("■  STOP ATTACK");
-        status.setTextColor(Color.rgb(245, 158, 11));
-        status.setText("Deploy your first unit: the timer starts at your first touch.");
-        log.setText("");
-        line((r.optString("mode").equals("suggested") ? "Scouted plan: " : "Custom army → ") + r.optString("scenario")
-                + " · enter " + r.optString("entry_side")
-                + (r.optDouble("p1", 0) > 0 ? "  1★ " + Api.pct(r.optDouble("p1")) + " 2★ " + Api.pct(r.optDouble("p2"))
-                + " 3★ " + Api.pct(r.optDouble("p3")) : ""));
-        JSONArray notes = r.optJSONArray("notes");
-        for (int i = 0; notes != null && i < notes.length(); i++) line(notes.optString(i));
-        if (!r.optBoolean("screen_mapped")) line("⚠ No screen positions (base came from a JSON layout): follow the text.");
-        for (int i = 0; i < attackSteps.length(); i++) {
-            JSONObject s = attackSteps.optJSONObject(i);
-            line(String.format(Locale.US, "[%3ds] %s%s · %s", s.optInt("t"),
-                    s.optInt("count", 1) > 1 ? s.optInt("count") + "× " : "", s.optString("unit"), s.optString("note")));
+        attackBtn.setText("STOP ATTACK");
+        status.setTextColor(Color.rgb(212, 212, 216));
+        status.setText("Deploy your first unit: timer starts on your first touch.");
+        clearContent();
+
+        String matchMeta = r.optString("mode");
+        if (r.has("match")) matchMeta = matchMeta + " " + Api.pct(r.optDouble("match", 0));
+        addPlanHeader(r.optString("scenario"), r.optString("entry_side"), matchMeta);
+        if (r.optDouble("p1", 0) > 0 || r.optDouble("p2", 0) > 0 || r.optDouble("p3", 0) > 0) {
+            addStarRow(r.optDouble("p1"), r.optDouble("p2"), r.optDouble("p3"));
         }
+
+        JSONObject unitsFormatted = r.optJSONObject("units");
+        JSONObject brought = r.optJSONObject("brought");
+        renderUnitSections(
+                unitsFormatted,
+                brought != null ? brought.optJSONObject("troops") : null,
+                brought != null ? brought.optJSONObject("spells") : null,
+                brought != null ? brought.optJSONArray("heroes") : null,
+                brought != null && !brought.isNull("siege") ? brought.optString("siege") : null
+        );
+
+        if (attackSteps.length() > 0) {
+            addSectionLabel("Attack Plan");
+            for (int i = 0; i < attackSteps.length(); i++) {
+                JSONObject s = attackSteps.optJSONObject(i);
+                addStepRow(s.optInt("t"), s.optString("kind"), s.optString("unit"),
+                        s.optInt("count", 1), s.optString("note"), s.optString("image_url", null));
+            }
+        }
+
+        // Bottom section: all attack prediction notes & mapping metadata from the backend
+        List<String> details = new ArrayList<>();
+        JSONArray notes = r.optJSONArray("notes");
+        for (int i = 0; notes != null && i < notes.length(); i++) {
+            details.add(notes.optString(i));
+        }
+        if (!r.optBoolean("screen_mapped")) {
+            details.add("No screen coordinates (JSON layout) — follow the timed text steps.");
+        } else if (r.optBoolean("corner_grid")) {
+            details.add("Screen markers mapped using your fitted village corners.");
+        }
+        if (r.optInt("attack_id", 0) > 0) {
+            details.add("Attack #" + r.optInt("attack_id") + " · Run #" + r.optInt("run_id"));
+        }
+        addInfoCard("Model Details", details);
+
         if (!guideMode.isEmpty()) endGuide(null);
-        ensureMarkers();
+        if (markers == null) {
+            markers = new MarkerView(this);
+            markerLp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            markerLp.gravity = Gravity.TOP | Gravity.START;
+            markerLp.alpha = Math.max(0.7f, Api.prefs(this).getInt("alpha", 70) / 100f);
+            wm.addView(markers, markerLp);
+            // keep both the sidebar panel and the bottom-left pill above the markers
+            wm.removeView(panel);
+            wm.removeView(bubble);
+            wm.addView(panel, panelLp);
+            wm.addView(bubble, bubbleLp);
+        }
+        cornerGrid = r.optBoolean("corner_grid");
+        markers.setCorners(cornerGrid ? corners : null);
         markers.setSteps(attackSteps);
         markers.setElapsed(-1);
         tts.speak("Attack plan ready. Deploy your first unit.", TextToSpeech.QUEUE_FLUSH, null, "atk");
@@ -873,19 +1571,8 @@ public class OverlayService extends Service {
             try { wm.removeView(markers); } catch (Exception ignored) {}
             markers = null;
         }
-        attackBtn.setText("⚔  START ATTACK");
+        attackBtn.setText("START ATTACK");
         status.setText(msg);
         status.setTextColor(Color.rgb(34, 197, 94));
-    }
-
-    private static String counts(JSONObject o, boolean spells) throws Exception {
-        StringBuilder b = new StringBuilder();
-        Iterator<String> it = o.keys();
-        while (it.hasNext()) {
-            String k = it.next();
-            if (b.length() > 0) b.append(", ");
-            b.append(o.getInt(k)).append("× ").append(spells ? k.replace(" Spell", "") : k);
-        }
-        return b.toString();
     }
 }

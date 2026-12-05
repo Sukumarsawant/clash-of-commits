@@ -19,11 +19,13 @@ import {
   type HudPosition,
   type HudSettings,
 } from '../state/hudStore';
+import { OverlayPill } from './OverlayPill';
 import { TacticalHud } from './TacticalHud';
 
 interface ControlPanelProps {
   settings: HudSettings;
   onChangeSettings: (next: HudSettings) => void;
+  onOpenDemo?: () => void;
 }
 
 const POSITION_OPTIONS: { value: HudPosition; label: string }[] = [
@@ -33,7 +35,7 @@ const POSITION_OPTIONS: { value: HudPosition; label: string }[] = [
   { value: 'top-left', label: 'Top Left' },
 ];
 
-export function ControlPanel({ settings, onChangeSettings }: ControlPanelProps) {
+export function ControlPanel({ settings, onChangeSettings, onOpenDemo }: ControlPanelProps) {
   const [activeTab, setActiveTab] = useState<ControlTab>('management');
   const [overlayStatus, setOverlayStatus] = useState<NativeOverlayStatus>({
     running: false,
@@ -161,20 +163,31 @@ export function ControlPanel({ settings, onChangeSettings }: ControlPanelProps) 
             </div>
           </div>
 
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${runningBadgeClass}`}
-          >
+          <div className="flex items-center gap-2">
+            {onOpenDemo && (
+              <button
+                type="button"
+                onClick={onOpenDemo}
+                className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
+              >
+                View Output Demo
+              </button>
+            )}
             <span
-              className={`h-2 w-2 rounded-full ${
-                overlayStatus.running
-                  ? 'bg-emerald-400'
-                  : previewOpen
-                    ? 'bg-cyan-400'
-                    : 'bg-slate-500'
-              }`}
-            />
-            {runningLabel}
-          </span>
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${runningBadgeClass}`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  overlayStatus.running
+                    ? 'bg-emerald-400'
+                    : previewOpen
+                      ? 'bg-cyan-400'
+                      : 'bg-slate-500'
+                }`}
+              />
+              {runningLabel}
+            </span>
+          </div>
         </header>
 
         {/* Dashboard Section Tabs */}
@@ -536,28 +549,30 @@ export function ControlPanel({ settings, onChangeSettings }: ControlPanelProps) 
 
         {/* Simulated Gameplay Preview Stage (strictly for local testing, separate from Control Panel) */}
         {previewOpen && (
-          <section className="overflow-hidden rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-emerald-950 via-slate-900 to-amber-950 p-3 shadow-2xl">
-            <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300/85">
+          <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[linear-gradient(135deg,#182118_0%,#111510_55%,#0b0d0b_100%)] p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
               <span>Floating HUD Preview (Simulated CoC Layer)</span>
-              <span>{previewExpanded ? 'Expanded HUD' : 'Minimized Bubble'}</span>
+              <span>{previewExpanded ? 'Sidebar Active' : 'Pill Standby'}</span>
             </div>
-            <div className="flex min-h-[300px] items-center justify-center">
-              {previewExpanded ? (
+            <div className="relative flex min-h-[340px] items-start justify-center pb-14 sm:items-center sm:justify-end sm:pb-0">
+              <div
+                className={`flex w-full justify-center transition-all duration-200 sm:w-auto sm:justify-end ${
+                  previewExpanded
+                    ? 'translate-x-0 opacity-100'
+                    : 'pointer-events-none translate-x-6 opacity-0'
+                }`}
+              >
                 <TacticalHud
                   settings={settings}
                   onUpdateSettings={updateSettings}
-                  onMinimizeLocal={() => setPreviewExpanded(false)}
                   onCloseLocal={() => setPreviewOpen(false)}
                 />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setPreviewExpanded(true)}
-                  className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-amber-300 bg-amber-500 text-sm font-black text-slate-950 shadow-xl shadow-black/70 transition hover:scale-105 active:scale-95"
-                >
-                  AI
-                </button>
-              )}
+              </div>
+              <OverlayPill
+                active={previewExpanded}
+                onClick={() => setPreviewExpanded((v) => !v)}
+                className="!absolute bottom-2 left-2 z-20"
+              />
             </div>
           </section>
         )}

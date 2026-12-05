@@ -175,6 +175,18 @@ public class MarkerView extends View {
             }
         }
     }
+    private float[] corners;  // fitted village corners (top, right, bottom, left) as screen fractions; null = use u/v
+
+    void setCorners(float[] k) { corners = k; invalidate(); }
+
+    /** Tile (x, y) on the 44x44 grid -> screen fraction, through the fitted corners (bilinear: exact for the
+     *  game's flat isometric view, and forgiving if a corner is a bit off). */
+    static float[] toScreen(float[] k, double x, double y) {
+        double a = x / 44.0, b = y / 44.0;
+        double u = (1 - a) * (1 - b) * k[0] + a * (1 - b) * k[2] + a * b * k[4] + (1 - a) * b * k[6];
+        double v = (1 - a) * (1 - b) * k[1] + a * (1 - b) * k[3] + a * b * k[5] + (1 - a) * b * k[7];
+        return new float[]{(float) u, (float) v};
+    }
 
     void setElapsed(float e) { elapsed = e; invalidate(); }
 
@@ -201,15 +213,32 @@ public class MarkerView extends View {
         int firstT = steps.length() > 0 ? steps.optJSONObject(0).optInt("t") : 0;
         float pulse = (float) (0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 180.0));
         int labelRow = 0;
+        if (corners != null) {  // thin outline of the fitted village, so a shifted camera is easy to spot
+            ring.setColor(Color.rgb(56, 189, 248));
+            ring.setAlpha(110);
+            ring.setStrokeWidth(1.5f * dp);
+            for (int i = 0; i < 4; i++) {
+                int j = (i + 1) % 4;
+                c.drawLine(corners[2 * i] * w, corners[2 * i + 1] * h, corners[2 * j] * w, corners[2 * j + 1] * h, ring);
+            }
+        }
         for (int i = 0; i < steps.length(); i++) {
             JSONObject s = steps.optJSONObject(i);
-            if (s == null || s.isNull("u")) continue;
+            if (s == null || (s.isNull("u") && corners == null)) continue;
             int t = s.optInt("t");
             boolean now = isNow(t, elapsed, firstT);
             float ahead = elapsed < 0 ? t - firstT : t - elapsed;
             boolean soon = !now && ahead > 0 && ahead <= AHEAD;
             if (!now && !soon) continue;
-            float x = (float) s.optDouble("u") * w, y = (float) s.optDouble("v") * h;
+            float x, y;
+            if (corners != null) {
+                float[] p = toScreen(corners, s.optDouble("x"), s.optDouble("y"));
+                x = p[0] * w;
+                y = p[1] * h;
+            } else {
+                x = (float) s.optDouble("u") * w;
+                y = (float) s.optDouble("v") * h;
+            }
             int col = color(s.optString("kind"));
             float r = (now ? 26 + 8 * pulse : 16) * dp;
             ring.setColor(col);
