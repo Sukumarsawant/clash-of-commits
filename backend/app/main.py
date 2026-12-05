@@ -743,29 +743,58 @@ async def village_upgrade_pick(req: VillageScoutRequest):
 
 
 async def _upgrade_pick(req: VillageScoutRequest, progress) -> dict:
-    image, img_bytes = await _own_village_image(req, progress)
     inputs = _resolve_village(req, allow_empty=True)
     v = inputs["village"]
     now = inputs.get("now") or datetime.now(timezone.utc)
     llm = get_llm()
     if llm is None:
         raise HTTPException(400, "reading the Builders menu needs an AI key (LLM1_API_KEY or GEMINI_API_KEY)")
-    await _say(progress, "Reading the Builders menu and your resource bar (AI vision)…")
-    (rows, e1), (hud, _e2) = await asyncio.gather(
-        _vision(vision.read_upgrade_list, img_bytes, llm, what="the Builders menu"),
-        _vision(vision.read_village_hud, img_bytes, llm, what="the resource bar"))
-    if rows is None:
-        raise HTTPException(502, e1 or "could not read the Builders menu")
+    names = list(req.image_files or [])
+    if not names:
+        image, img_bytes = await _own_village_image(req, progress)
+        names = [image]
+    shots = [_input_path("bases", n).read_bytes() for n in names]
+    image = names[-1]
+    if req.target and len(shots) == 1:  # "find it": circle the row of the chosen upgrade on this screen
+        await _say(progress, f"Looking for {req.target} on this screen…")
+        rows, e1 = await _vision(vision.read_upgrade_list, shots[0], llm, what="the Builders menu")
+        if rows is None:
+            raise HTTPException(502, e1 or "could not read the Builders menu")
+        row = village_mod.find_row(rows, req.target)
+        if row is None:
+            return {"found": False, "marker": None, "image": image,
+                    "lines": [f"{req.target} is not on this screen: scroll the list until you see it, then press NEXT."],
+                    "advice": f"Scroll until {req.target} is visible, then press NEXT."}
+        return {"found": True, "marker": {**vision.box_center_uv(row["box"]), "label": "TAP: " + row["name"]},
+                "image": image, "lines": [f"Tap {row['name']}, then Upgrade and confirm."],
+                "advice": f"Tap {row['name']}."}
+    await _say(progress, f"Reading {len(shots)} screen(s) of the Builders menu and your resource bar (AI vision)…")
+    reads = await asyncio.gather(*[_vision(vision.read_upgrade_list, sh, llm, what=f"Builders menu screen {i + 1}")
+                                   for i, sh in enumerate(shots)],
+                                 _vision(vision.read_village_hud, shots[0], llm, what="the resource bar"))
+    pages = [r[0] for r in reads[:-1] if r[0] is not None]
+    hud = reads[-1][0]
+    if not pages:
+        raise HTTPException(502, reads[0][1] or "could not read the Builders menu")
+    rows = village_mod.merge_rows(pages)
     if hud:
         v, _n = village_mod.apply_hud(v, hud, now)
     if v.town_hall <= 1:
         v = v.model_copy(update={"town_hall": (hud or {}).get("town_hall_level") or 16})
-    await _say(progress, f"Scoring {len(rows)} possible upgrades for you…")
+    await _say(progress, f"Scoring {len(rows)} possible upgrades from {len(pages)} screen(s)…")
     out = village_mod.rank_upgrade_rows(rows, v, now)
     best = out["best"]
+    last = len(pages) - 1
+    out["pages"] = len(pages)
+    out["best_name"] = best["name"] if best and out["verdict"] == "upgrade" else None
+    on_last = best is not None and best.get("page", 0) == last
     out["marker"] = ({**vision.box_center_uv(best["box"]), "label": "TAP: " + best["name"]}
-                     if best and out["verdict"] == "upgrade" else None)
-    lines = [("✔ UPGRADE: " if out["verdict"] == "upgrade" else "✋ WAIT: ") + out["advice"], ""]
+                     if best and out["verdict"] == "upgrade" and on_last else None)
+    lines = [("✔ UPGRADE: " if out["verdict"] == "upgrade" else "✋ WAIT: ") + out["advice"]]
+    if out["best_name"] and not out["marker"]:
+        lines.append(f"{best['name']} was on screen {best.get('page', 0) + 1} of {len(pages)}: scroll the list back to "
+                     "it, then press NEXT and it will be circled.")
+    lines += [f"({len(rows)} upgrades read from {len(pages)} screen{'s' if len(pages) != 1 else ''})", ""]
     nd = out.get("needs")
     if nd:
         weakest = min(nd, key=nd.get)
@@ -788,6 +817,118 @@ async def _upgrade_pick(req: VillageScoutRequest, progress) -> dict:
     out["image"] = image
     await _say(progress, out["advice"])
     return out
+
+
+# ---------- scrolling the Builders list: read-only scan session ----------
+# We can't scroll the game (no input, ever). The player scrolls the list by hand while the overlay takes
+# read-only screenshots; every screen that is new (the list moved) is kept, then all are read together.
+_scan: dict = {"hashes": [], "names": []}
+SCAN_MAX_PAGES = 12
+
+
+def _ahash(png: bytes) -> list[int]:
+    """16x9 grey average-hash (144 bits) of a screenshot: tiny changes (animations) differ by a few bits,
+    a scrolled list by many."""
+    from PIL import Image
+    import io
+    im = Image.open(io.BytesIO(png)).convert("L").resize((16, 9))
+    px = list(im.getdata())
+    mean = sum(px) / len(px)
+    return [1 if p > mean else 0 for p in px]
+
+
+def _differs(a: list[int], b: list[int], bits: int = 10) -> bool:
+    return sum(x != y for x, y in zip(a, b)) >= bits
+
+
+@app.post("/village/scan")
+async def village_scan(reset: bool = False, source: str | None = None):
+    """One read-only capture for the scroll-scan. Returns whether the screen is new (the list moved)."""
+    if reset:
+        _scan["hashes"].clear()
+        _scan["names"].clear()
+    try:
+        png, _how = await asyncio.to_thread(capture.capture, source)
+    except capture.CaptureError as exc:
+        raise HTTPException(503, f"capture failed: {exc}")
+    h = _ahash(png)
+    new = len(_scan["names"]) < SCAN_MAX_PAGES and all(_differs(h, x) for x in _scan["hashes"])
+    if new:
+        _scan["hashes"].append(h)
+        _scan["names"].append(_save_capture(png))
+    return {"new": new, "pages": len(_scan["names"]), "names": list(_scan["names"])}
+
+
+# ---------- autopilot: re-plan on a timer, remind the player ----------
+_watch: dict = {"req": None, "last": 0.0, "interval": 0.0}
+_alerts: list[dict] = []
+_sent: dict[str, float] = {}
+
+
+def _push_alerts(found: list[dict]) -> int:
+    now = time.time()
+    for k in [k for k, t in _sent.items() if now - t > 6 * 3600]:
+        _sent.pop(k, None)
+    n = 0
+    for a in found:
+        if a["key"] in _sent:
+            continue
+        _sent[a["key"]] = now
+        _alerts.append({"id": len(_alerts) + 1, "ts": now, "kind": a["kind"], "text": a["text"]})
+        n += 1
+    return n
+
+
+def _watch_plan_blocking(req: VillageRequest) -> list[dict]:
+    inputs = _resolve_village(req, allow_empty=False)
+    notes = inputs.pop("notes", [])
+    del notes
+    ctx = Ctx(emit=lambda ev: None, llm=None, deadline=time.time() + 60)
+    final = run_village(inputs, ctx)
+    return village_mod.make_alerts(final["plan"], inputs.get("now") or datetime.now(timezone.utc))
+
+
+async def _watch_tick() -> int:
+    req = _watch["req"]
+    if req is None:
+        return 0
+    _watch["last"] = time.time()
+    try:
+        found = await asyncio.to_thread(_watch_plan_blocking, req)
+    except Exception:  # noqa: BLE001 - a failed API call or bad file must never kill the loop
+        return 0
+    return _push_alerts(found)
+
+
+async def _autopilot_loop() -> None:
+    while True:
+        await asyncio.sleep(30)
+        if _watch["req"] is not None and _watch["interval"] > 0 and time.time() - _watch["last"] >= _watch["interval"] * 60:
+            await _watch_tick()
+
+
+@app.on_event("startup")
+async def _start_autopilot() -> None:
+    if config.VILLAGE_AUTOPILOT_MINUTES > 0:
+        asyncio.get_running_loop().create_task(_autopilot_loop())
+
+
+@app.post("/village/watch")
+async def village_watch(req: VillageRequest, interval_min: float | None = None):
+    """Start (or change) the autopilot: re-plan this village every `interval_min` minutes (default from
+    VILLAGE_AUTOPILOT_MINUTES, min 5) and queue reminders for GET /village/alerts. Plans once right away."""
+    if not req.village_file and req.village is None and config.VILLAGE_FILE:
+        req = req.model_copy(update={"village_file": config.VILLAGE_FILE})
+    _resolve_village(req)   # reject a bad village now, not silently later
+    iv = config.VILLAGE_AUTOPILOT_MINUTES if interval_min is None else interval_min
+    _watch.update(req=req, interval=max(5.0, iv) if iv > 0 else 0.0, last=0.0)
+    return {"ok": True, "interval_min": _watch["interval"], "new_alerts": await _watch_tick()}
+
+
+@app.get("/village/alerts")
+def village_alerts(after: int = 0):
+    return {"alerts": [a for a in _alerts if a["id"] > after], "next": len(_alerts),
+            "watching": _watch["req"] is not None}
 
 
 @app.post("/village/layout-guide")

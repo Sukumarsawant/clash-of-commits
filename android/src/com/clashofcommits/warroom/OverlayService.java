@@ -55,6 +55,7 @@ public class OverlayService extends Service {
     private static final long MAX_ATTACK_MS = 240_000;  // 30 s countdown + 3 min battle: then it is over for sure
     private long planAt = -1;
     private static final String CHANNEL = "warroom";
+    private static final String ALERTS = "warroom-alerts";
 
     private WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -95,6 +96,7 @@ public class OverlayService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Vizzard overlay", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(ALERTS, "Vizzard reminders", NotificationManager.IMPORTANCE_DEFAULT));
         tts = new TextToSpeech(this, s -> { if (s == TextToSpeech.SUCCESS) tts.setLanguage(Locale.US); });
         buildViews();
         showGuides(guidesOn());
@@ -126,6 +128,7 @@ public class OverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        remindersOn = false;
         ui.removeCallbacks(ticker);
         if (markers != null) try { wm.removeView(markers); } catch (Exception ignored) {}
         if (fit != null) try { wm.removeView(fit); } catch (Exception ignored) {}
@@ -471,6 +474,7 @@ public class OverlayService extends Service {
 
     /** Toggle sidebar open/closed while the bottom-left #F5B942 pill swaps wizard1 (non-active) <-> wizard2 (active). */
     private void setPanelOpen(boolean open, boolean animate) {
+        if (open && scanning) scanStop = true;   // tapping the wizard while scanning = "I scrolled to the end"
         expanded = open;
         DecelerateInterpolator interp = new DecelerateInterpolator();
         int pillBg = Color.rgb(245, 185, 66);  // #F5B942
@@ -1180,6 +1184,63 @@ public class OverlayService extends Service {
         tts.speak(r.optString("summary", "Scouting completed"), TextToSpeech.QUEUE_FLUSH, null, "scout");
     }
 
+    // ---------- reminders: the PC re-plans your village on a timer, we just listen ----------
+
+    private volatile boolean remindersOn = true;
+
+    /** Every minute ask the backend for new reminders (lab idle, builder free, builder about to finish, war soon).
+     *  Needs a village file (backend/.env VILLAGE_FILE, or the one picked in settings). Never touches the game. */
+    private void startReminders() {
+        new Thread(() -> {
+            int after = 0, polls = 0;
+            boolean registered = false;
+            try { Thread.sleep(8000); } catch (InterruptedException e) { return; }
+            while (remindersOn) {
+                try {
+                    {   // the PC knows which village file to use (picked in settings, else VILLAGE_FILE in backend/.env)
+                        String base = Api.base(this);
+                        if (!registered || polls % 10 == 0) {   // (re)send the settings every ~10 min
+                            Api.post(base + "/village/watch", Api.villageBody(this), 60000);
+                            registered = true;
+                        }
+                        JSONObject r = Api.get(base + "/village/alerts?after=" + after, 8000);
+                        after = r.optInt("next", after);
+                        JSONArray list = r.optJSONArray("alerts");
+                        for (int i = 0; list != null && i < list.length(); i++) {
+                            String text = list.getJSONObject(i).optString("text");
+                            int id = list.getJSONObject(i).optInt("id");
+                            ui.post(() -> remind(id, text));
+                        }
+                    }
+                } catch (Exception ignored) {
+                    registered = false;   // backend restarted or offline: register again next time
+                }
+                polls++;
+                try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
+            }
+        }).start();
+    }
+
+    private void remind(int id, String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        try {
+            getSystemService(NotificationManager.class).notify(1000 + id, new Notification.Builder(this, ALERTS)
+                    .setContentTitle("Vizzard reminder")
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle().bigText(text))
+                    .setSmallIcon(android.R.drawable.ic_menu_view)
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build());
+        } catch (Exception ignored) {
+        }
+        if (!busy && !attacking && !scanning && guideMode.isEmpty()) {
+            status.setTextColor(Color.rgb(245, 185, 66));
+            status.setText("Reminder: " + text);
+        }
+        tts.speak(text, TextToSpeech.QUEUE_ADD, null, "rem" + id);
+    }
+
     // ---------- defense mode (own village) ----------
     // Menu: START DEFENSE (guided upgrade: tap Builders -> we read the list -> circle the best row or say wait),
     // SUGGESTIONS (storages, builders, war timing, queue, placement outlines), MOVE BUILDINGS (arrows from where
@@ -1230,25 +1291,39 @@ public class OverlayService extends Service {
 
     /** Hide the panel, capture the screen, start a backend job and poll it (no long HTTP request to time out). */
     private void runJob(String path, String busyText, JobDone onDone) {
+        runJobWith(path, busyText, null, null, onDone);
+    }
+
+    /** `pages` = screenshots already taken (the scroll-scan): no capture, the PC reads them all.
+     *  `target` = circle this upgrade's row on a fresh screenshot. Both null = capture once, as before. */
+    private void runJobWith(String path, String busyText, JSONArray pages, String target, JobDone onDone) {
         if (busy || attacking) return;
         busy = true;
         saveFields();
         status.setTextColor(Color.rgb(228, 228, 231));
-        status.setText("Hiding overlay and capturing your screen…");
-        if (markers != null) markers.setVisibility(View.INVISIBLE);
-        hideForCapture();
+        status.setText(pages != null ? busyText : "Hiding overlay and capturing your screen…");
+        if (pages == null) {
+            if (markers != null) markers.setVisibility(View.INVISIBLE);
+            hideForCapture();
+        }
         String base = Api.base(this);
         ui.postDelayed(() -> new Thread(() -> {
             try {
-                JSONObject cap;
-                try {
-                    cap = Api.post(base + "/capture", null, 30000);
-                } finally {
-                    ui.post(() -> { applyAlpha(); if (markers != null) markers.setVisibility(View.VISIBLE); });
+                JSONObject body = Api.villageBody(this).put("background", true);
+                if (pages != null) {
+                    body.put("image_files", pages);
+                } else {
+                    JSONObject cap;
+                    try {
+                        cap = Api.post(base + "/capture", null, 30000);
+                    } finally {
+                        ui.post(() -> { applyAlpha(); if (markers != null) markers.setVisibility(View.VISIBLE); });
+                    }
+                    String img = cap.getString("name");
+                    ui.post(() -> status.setText(busyText + "\n(screenshot " + img + ")"));
+                    if (target != null) body.put("image_files", new JSONArray().put(img)).put("target", target);
+                    else body.put("image_file", img);
                 }
-                String img = cap.getString("name");
-                ui.post(() -> status.setText(busyText + "\n(screenshot " + img + ")"));
-                JSONObject body = Api.villageBody(this).put("image_file", img).put("background", true);
                 String job = Api.post(base + path, body, 30000).getString("job");
                 long until = System.currentTimeMillis() + 300000;
                 while (System.currentTimeMillis() < until) {
@@ -1285,7 +1360,7 @@ public class OverlayService extends Service {
                     line("ERROR: " + e.getMessage());
                 });
             }
-        }).start(), 450);
+        }).start(), pages != null ? 0 : 450);
     }
 
     interface JobDone { void done(JSONObject r) throws Exception; }
@@ -1327,10 +1402,12 @@ public class OverlayService extends Service {
         backBtn.setVisibility(View.GONE);
         nextBtn.setVisibility(View.VISIBLE);
         nextBtn.setText("NEXT  ▸  list is open");
+        backBtn.setText("RESCAN");
         clearContent();
         List<String> howTo = new ArrayList<>();
         howTo.add("1. Tap the Build button (circled, bottom right) to open the list of possible upgrades.");
-        howTo.add("2. With the list open, press NEXT. The agents check your base (air / ground / troops), your storages and the war start time, then circle the best upgrade or say wait.");
+        howTo.add("2. With the list open, press NEXT. The panel shrinks to the wizard and the overlay watches your screen (read-only). Scroll the list slowly to the end yourself; it keeps every new screen.");
+        howTo.add("3. When the list stops moving, or you tap the wizard, the agents read all screens, check your base (air / ground / troops), storages and the war start time, then circle the best upgrade or say wait.");
         addInfoCard("Upgrade Suggestions", howTo);
         status.setTextColor(Color.rgb(245, 158, 11));
         status.setText("Tap the circled Build button, then NEXT.");
@@ -1341,23 +1418,115 @@ public class OverlayService extends Service {
         try { return new JSONObject().put("u", 0.93).put("v", 0.88); } catch (Exception e) { return new JSONObject(); }
     }
 
-    private void readUpgradeList() {
-        runJob("/village/upgrade-pick", "Reading the upgrade list and checking your base…", r -> {
-            showLines(r);
+    // The Build list scrolls and we may never touch the game, so the PLAYER scrolls: the overlay collapses to
+    // the pill and takes read-only screenshots every ~2s, keeps every screen where the list moved, and when the
+    // list stops moving (or the pill is tapped) the PC reads all screens together and ranks every upgrade.
+    private volatile boolean scanning = false, scanStop = false;
+    private String lastBestName = null;      // the recommended upgrade, when it still has to be found on screen
+
+    private void startScan() {
+        if (busy || attacking || scanning) return;
+        scanning = true;
+        scanStop = false;
+        lastBestName = null;
+        saveFields();
+        if (markers != null) markers.setVisibility(View.INVISIBLE);
+        if (guides != null) guides.setVisibility(View.INVISIBLE);
+        setPanelOpen(false, false);   // only the small pill stays; it must not cover the list
+        tts.speak("Scanning. Scroll the build list slowly to the end, then tap the wizard.",
+                TextToSpeech.QUEUE_FLUSH, null, "scan0");
+        String base = Api.base(this);
+        new Thread(() -> {
+            JSONArray names = new JSONArray();
+            int pages = 0;
+            long t0 = System.currentTimeMillis(), lastNew = t0;
+            boolean first = true;
+            String error = null;
+            try {
+                while (!scanStop && System.currentTimeMillis() - t0 < 120000) {
+                    JSONObject r;
+                    try {
+                        r = Api.post(base + "/village/scan" + (first ? "?reset=true" : ""), null, 20000);
+                    } catch (Exception e) {
+                        if (first) throw e;
+                        Thread.sleep(1500);
+                        continue;
+                    }
+                    first = false;
+                    if (r.optBoolean("new")) {
+                        lastNew = System.currentTimeMillis();
+                        names = r.optJSONArray("names");
+                        if (r.optInt("pages") > pages) {
+                            pages = r.optInt("pages");
+                            int p = pages;
+                            ui.post(() -> tts.speak("Screen " + p, TextToSpeech.QUEUE_FLUSH, null, "scan" + p));
+                        }
+                    } else if (pages >= 1 && System.currentTimeMillis() - lastNew > 12000) {
+                        break;   // the list stopped moving: that was the end
+                    }
+                    Thread.sleep(2000);
+                }
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            JSONArray fin = names;
+            String err = error;
+            ui.post(() -> finishScan(fin, err));
+        }).start();
+    }
+
+    private void finishScan(JSONArray names, String error) {
+        scanning = false;
+        if (guides != null && guidesOn()) guides.setVisibility(View.VISIBLE);
+        if (markers != null) markers.setVisibility(View.VISIBLE);
+        setPanelOpen(true, true);
+        if (error != null || names == null || names.length() == 0) {
+            status.setTextColor(Color.rgb(239, 68, 68));
+            status.setText("Scan failed: " + (error != null ? error : "no screen captured") + ". Open the Build list and press NEXT.");
+            return;
+        }
+        runJobWith("/village/upgrade-pick", "Reading " + names.length() + " screen(s) of the Build list…", names, null,
+                this::showUpgradeResult);
+    }
+
+    private void showUpgradeResult(JSONObject r) {
+        showLines(r);
+        JSONObject mk = r.optJSONObject("marker");
+        String verdict = r.optString("verdict");
+        lastBestName = (mk == null && !r.isNull("best_name")) ? r.optString("best_name", null) : null;
+        if (mk != null) {
+            showGuide(new JSONArray().put(mark(mk.optDouble("u"), mk.optDouble("v"), mk.optString("label"), "to")));
+            status.setTextColor(Color.rgb(228, 228, 231));
+            status.setText("Tap the circled upgrade, then Upgrade at the bottom and confirm.");
+        } else if (lastBestName != null) {
+            showGuide(new JSONArray());
+            status.setTextColor(Color.rgb(245, 158, 11));
+            status.setText("Best: " + lastBestName + ". Scroll the list to it, then press NEXT and it will be circled.");
+        } else {
+            showGuide(new JSONArray());
+            status.setTextColor(Color.rgb(245, 158, 11));
+            status.setText(r.optString("advice"));
+        }
+        backBtn.setText("RESCAN");
+        backBtn.setVisibility(View.VISIBLE);
+        nextBtn.setText(lastBestName != null ? "NEXT  ▸  find it" : "NEXT  ▸  scan again");
+        tts.speak(("upgrade".equals(verdict) ? "Upgrade " + (r.optJSONObject("best") != null ? r.optJSONObject("best").optString("name") : "")
+                : r.optString("advice")), TextToSpeech.QUEUE_FLUSH, null, "g2");
+    }
+
+    /** After the recommendation: the player scrolled to the row, a fresh screenshot circles it. */
+    private void locateBest() {
+        String name = lastBestName;
+        runJobWith("/village/upgrade-pick", "Looking for " + name + "…", null, name, r -> {
             JSONObject mk = r.optJSONObject("marker");
-            String verdict = r.optString("verdict");
             if (mk != null) {
                 showGuide(new JSONArray().put(mark(mk.optDouble("u"), mk.optDouble("v"), mk.optString("label"), "to")));
-                status.setTextColor(Color.rgb(228, 228, 231));
-                status.setText("Tap the circled upgrade, then Upgrade at the bottom and confirm. NEXT = check again.");
+                status.setText("Tap the circled upgrade, then Upgrade at the bottom and confirm.");
+                lastBestName = null;
+                nextBtn.setText("NEXT  ▸  scan again");
             } else {
-                showGuide(new JSONArray());
-                status.setTextColor(Color.rgb(245, 158, 11));
-                status.setText(r.optString("advice"));
+                status.setText(r.optString("advice", "Scroll until " + name + " is visible, then press NEXT."));
             }
-            nextBtn.setText("NEXT  ▸  read again");
-            tts.speak(("upgrade".equals(verdict) ? "Upgrade " + r.optJSONObject("best").optString("name")
-                    : r.optString("advice")), TextToSpeech.QUEUE_FLUSH, null, "g2");
         });
     }
 
@@ -1387,11 +1556,11 @@ public class OverlayService extends Service {
     }
 
     private void guideNext() {
-        if ("upgrade".equals(guideMode)) readUpgradeList();
+        if ("upgrade".equals(guideMode)) { if (lastBestName != null) locateBest(); else startScan(); }
         else if ("layout".equals(guideMode)) layoutOverlay();
     }
 
-    private void guideBack() { }
+    private void guideBack() { if ("upgrade".equals(guideMode)) startScan(); }
 
     private JSONObject mark(double u, double v, String label, String color) {
         try {

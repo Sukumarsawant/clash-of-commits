@@ -49,3 +49,8 @@ CACHE_DIR = DATA_DIR / "cache"
 DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "warroom.db")))
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+
+# the village autopilot re-plans on its own every N minutes (0 = off) and raises reminders for the overlay
+VILLAGE_AUTOPILOT_MINUTES = float(os.getenv("VILLAGE_AUTOPILOT_MINUTES", "30"))
+# village file (inputs/villages/<name>.json) the autopilot uses when the overlay doesn't name one
+VILLAGE_FILE = os.getenv("VILLAGE_FILE", "").strip()

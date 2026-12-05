@@ -22,6 +22,7 @@ from app.schemas import (GRID, BuilderStatus, Coverage, LabStatus, PlacedBuildin
                          Village, WarSchedule)
 
 NOT_BUILT = ("TownHall", "BuilderHut")  # never "missing": one TH; huts are bought with gems
+WAR_NEAR_DAYS = 3   # Laboratory research that would still be running on war day waits when the war is this close
 RESOURCES = ("gold", "elixir", "dark_elixir")
 LABEL = {"gold": "Gold", "elixir": "Elixir", "dark_elixir": "Dark Elixir"}
 CENTER = GRID / 2
@@ -830,6 +831,12 @@ def sequence(village: Village, now: datetime, war: WarSchedule, w: dict[str, flo
             score, reasons = _score(c, w, fill, cap, start, end, now, war, battle, b_end, rules, wait_days)
             reasons += extra
             if c.get("lab"):
+                if battle and war.type != "none" and (battle - now) <= timedelta(days=WAR_NEAR_DAYS)                         and end > battle and start < b_end:
+                    score -= 8.0
+                    reasons.append("-8.00 the war is near and this research would still be running when the attacks "
+                                   "start: research a shorter troop, or wait until the war is over")
+                elif battle and war.type != "none" and end <= battle:
+                    reasons.append("research is done before the attacks start")
                 if idle_lab and free_at[0] <= now:
                     score += 2.0
                     reasons.append("+2.00 your Laboratory is idle: every idle hour is wasted research")
@@ -1127,6 +1134,23 @@ def _war_clash(c: dict, start: datetime, end: datetime, war: WarSchedule) -> boo
     return sensitive and end > battle and start < b_end
 
 
+def merge_rows(pages: list[list[dict]]) -> list[dict]:
+    """Rows read from several screens of the (scrolled) Builders list -> one list: the same upgrade seen on two
+    overlapping screens is kept once. Each row remembers its screen (`page`)."""
+    seen: dict[tuple, dict] = {}
+    for pi, rows in enumerate(pages):
+        for r in rows:
+            key = (canon(r["name"]) or re.sub(r"[^a-z]", "", r["name"].lower()), r.get("level"))
+            seen.setdefault(key, {**r, "page": pi})
+    return list(seen.values())
+
+
+def find_row(rows: list[dict], target: str) -> dict | None:
+    """The row of the Builders list that is `target` (a building / hero name) on the current screen."""
+    want = canon(target) or target
+    return next((r for r in rows if (canon(r["name"]) or r["name"]) == want), None)
+
+
 def rank_upgrade_rows(rows: list[dict], village: Village, now: datetime) -> dict:
     """The Builders menu rows read from the screen -> best one to tap, or advice to wait.
     Uses the same weights and score terms as the planned queue (every term explained in `reasons`)."""
@@ -1191,7 +1215,8 @@ def rank_upgrade_rows(rows: list[dict], village: Village, now: datetime) -> dict
         impact, note = war_effect(c, start, end, war)
         ranked.append({"name": row["name"], "type": t, "to_level": to, "resource": r_, "cost": cost, "hours": hours,
                        "score": round(score, 2), "reasons": reasons, "war_impact": impact, "war_note": note,
-                       "affordable": wait_days == 0, "war_clash": clash, "box": row["box"]})
+                       "affordable": wait_days == 0, "war_clash": clash, "box": row["box"],
+                       "page": row.get("page", 0)})
     ranked.sort(key=lambda x: -x["score"])
     best = ranked[0] if ranked else None
     if not free:
@@ -1256,3 +1281,45 @@ def layout_steps(placement: list[PlacedBuilding], tray: list[dict]) -> list[dict
                       "why": f"{len(walls)} walls: core ring first, then the spokes and the outer rings",
                       "tray": by_type.get("Wall", {}).get("box")})
     return steps
+
+
+# ---------- autopilot reminders ----------
+
+def make_alerts(plan, now: datetime, soon_minutes: int = 30) -> list[dict]:
+    """Things worth telling the player without being asked. Each has a stable `key` so the same situation is
+    announced once, not on every re-plan."""
+    out: list[dict] = []
+    battle = parse_time(plan.war.battle_start) if plan.war.type != "none" else None
+
+    def day(iso_s: str) -> str:
+        return iso_s[5:16].replace("T", " ") + " UTC"
+
+    if plan.lab is not None:
+        step = next((s for s in plan.sequence if s.slot == "lab" and s.affordable_now), None)
+        if plan.lab.idle and step:
+            when = ("done before the war attacks" if battle and parse_time(step.end) <= battle else
+                    "no war near" if not battle else "will still be running on war day")
+            out.append({"kind": "lab", "key": f"lab-idle:{step.id}",
+                        "text": f"Laboratory is idle: research {step.building} {step.from_level}->{step.to_level} "
+                                f"({_fmt_hours(step.hours)}, ends {day(step.end)}, {when})."})
+        elif not plan.lab.idle and (parse_time(plan.lab.free_at) - now) <= timedelta(minutes=soon_minutes):
+            out.append({"kind": "lab", "key": f"lab-soon:{plan.lab.free_at}",
+                        "text": f"Laboratory finishes at {day(plan.lab.free_at)}: have the next research ready."})
+    by_builder = {}
+    for s in plan.sequence:
+        if s.slot == "builder":
+            by_builder.setdefault(s.builder, s)
+    for b in plan.builders:
+        step = by_builder.get(b.id)
+        if not b.busy and step and step.affordable_now:
+            out.append({"kind": "builder", "key": f"builder-free:{b.id}:{step.id}",
+                        "text": f"Builder {b.id} is free: start {step.building} {step.from_level}->{step.to_level} "
+                                f"({_fmt_hours(step.hours)}, {step.war_note})."})
+        elif b.busy and (parse_time(b.free_at) - now) <= timedelta(minutes=soon_minutes):
+            out.append({"kind": "builder", "key": f"builder-soon:{b.id}:{b.free_at}",
+                        "text": f"Builder {b.id} finishes {b.task or 'its upgrade'} at {day(b.free_at)}."})
+    if battle and (battle - now) <= timedelta(hours=12):
+        for i in plan.issues:
+            if "battle day" in i.message or "attacks" in i.message:
+                out.append({"kind": "war", "key": f"war:{i.scenario}:{i.message[:40]}", "text": f"War soon: {i.message}"})
+    return out

@@ -342,3 +342,108 @@ def test_hero_upgrade_never_runs_on_war_day():
     assert vg.parse_time(hero.start) >= vg.parse_time(war.battle_end) and any("delayed" in r for r in hero.reasons)
     # and the Chief Reviewer verifies it: no blocking issue about heroes
     assert not [i for i in plan.issues if i.severity == "block" and "attacks" in i.message]
+
+
+# ---------- scrolled Builders list, lab war rule, autopilot ----------
+
+def test_merge_rows_keeps_an_upgrade_seen_on_two_screens_once():
+    p1 = [{"name": "Cannon", "level": 22, "box": [1, 1, 9, 9]}, {"name": "Air Defense", "level": 15, "box": [10, 1, 19, 9]}]
+    p2 = [{"name": "air defense", "level": 15, "box": [1, 1, 9, 9]}, {"name": "Army Camp", "level": 12, "box": [10, 1, 19, 9]}]
+    rows = vg.merge_rows([p1, p2])
+    assert [(r["name"], r["page"]) for r in rows] == [("Cannon", 0), ("Air Defense", 0), ("Army Camp", 1)]
+    assert vg.find_row(p2, "Army Camp")["box"] == [10, 1, 19, 9] and vg.find_row(p2, "Cannon") is None
+
+
+def test_lab_research_waits_when_war_is_near_unless_it_finishes_first():
+    def lab_reasons(battle_hours):
+        v = sample(1).model_copy(update={"war": WarSchedule(
+            type="regular", battle_start=(NOW + __import__("datetime").timedelta(hours=battle_hours)).strftime("%Y-%m-%dT%H:%M:%SZ"))})
+        final, _ = run(v)
+        s = next(s for s in final["plan"].sequence if s.slot == "lab")
+        return s, " | ".join(s.reasons)
+    near, why = lab_reasons(24)            # ~170h research, attacks in 24h
+    assert "war is near" in why and near.score < 5
+    far, why = lab_reasons(24 * 20)        # war is 20 days away: no restriction
+    assert "war is near" not in why
+    short, why = lab_reasons(24 * 8)       # 8 days out: research (7d) done before the attacks
+    assert "war is near" not in why
+
+
+def _png_bytes(seed: int) -> bytes:
+    import io
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    im = Image.new("RGB", (320, 180), (30, 30, 30))
+    d = ImageDraw.Draw(im)
+    for _ in range(14):
+        x, y = rnd.randint(0, 280), rnd.randint(0, 150)
+        d.rectangle([x, y, x + rnd.randint(20, 90), y + rnd.randint(10, 40)], fill=(rnd.randint(60, 250),) * 3)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_scan_session_keeps_only_new_screens(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import capture, config, main
+    (tmp_path / "bases").mkdir()
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    shots = iter([_png_bytes(1), _png_bytes(1), _png_bytes(2), _png_bytes(1), _png_bytes(3)])
+    monkeypatch.setattr(capture, "capture", lambda source=None: (next(shots), "fake"))
+    c = TestClient(main.app)
+    r = c.post("/village/scan?reset=true").json()
+    assert r["new"] and r["pages"] == 1
+    assert not c.post("/village/scan").json()["new"]            # same screen again (idle)
+    assert c.post("/village/scan").json()["new"]                # the list moved
+    assert not c.post("/village/scan").json()["new"]            # scrolled back to a screen we already have
+    r = c.post("/village/scan").json()
+    assert r["new"] and r["pages"] == 3 and len(r["names"]) == 3
+
+
+def test_upgrade_pick_reads_all_scanned_screens_then_circles_the_row(monkeypatch, tmp_path):
+    import shutil
+    from fastapi.testclient import TestClient
+    from app import config, main
+    shutil.copytree(config.INPUTS_DIR / "villages", tmp_path / "villages")
+    (tmp_path / "bases").mkdir()
+    for n in ("p1.png", "p2.png"):
+        (tmp_path / "bases" / n).write_bytes(_png_bytes(hash(n) % 50))
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    page1 = {"rows": [{"name": "Cannon", "level": 22, "cost": 100, "resource": "gold", "hours": 10, "box": [100, 100, 150, 400]}],
+             "gold": 5_000_000, "builders_free": 1, "builders_total": 3}
+    page2 = {"rows": [{"name": "Air Defense", "level": 15, "cost": 100, "resource": "gold", "hours": 10, "box": [200, 100, 250, 400]}],
+             "gold": 5_000_000, "builders_free": 1, "builders_total": 3}
+    monkeypatch.setattr(main, "get_llm", lambda: FakeLLM({"vision": [page1, page2]}))
+    c = TestClient(main.app)
+    body = {"village_file": "village_01.json", "image_files": ["p1.png", "p2.png"], "now": "2026-12-05T12:00:00Z",
+            "rules": []}
+    r = c.post("/village/upgrade-pick", json=body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["pages"] == 2 and {x["type"] for x in out["ranked"]} == {"Cannon", "AirDefense"}
+    # "find it": one screen, the chosen upgrade's row is circled
+    locate = {"village_file": "village_01.json", "image_files": ["p2.png"], "target": "Air Defense",
+              "now": "2026-12-05T12:00:00Z"}
+    monkeypatch.setattr(main, "get_llm", lambda: FakeLLM({"vision": [page2]}))
+    r = c.post("/village/upgrade-pick", json=locate).json()
+    assert r["found"] and r["marker"]["label"] == "TAP: Air Defense" and abs(r["marker"]["v"] - 0.225) < 0.001
+    monkeypatch.setattr(main, "get_llm", lambda: FakeLLM({"vision": [page1]}))
+    r = c.post("/village/upgrade-pick", json=locate).json()
+    assert not r["found"] and r["marker"] is None
+
+
+def test_autopilot_reminders_are_sent_once(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    main._alerts.clear()
+    main._sent.clear()
+    c = TestClient(main.app)
+    r = c.post("/village/watch", json={"village_file": "village_01.json"}).json()
+    assert r["ok"] and r["new_alerts"] >= 1 and r["interval_min"] >= 5
+    alerts = c.get("/village/alerts").json()
+    assert alerts["watching"] and any(a["kind"] in ("lab", "builder") for a in alerts["alerts"])
+    again = c.post("/village/watch", json={"village_file": "village_01.json"}).json()
+    assert again["new_alerts"] == 0                        # same situation: not announced twice
+    assert c.get(f"/village/alerts?after={alerts['next']}").json()["alerts"] == []
+    assert c.post("/village/watch", json={}).status_code == 400
